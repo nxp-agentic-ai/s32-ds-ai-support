@@ -17,7 +17,7 @@ description: >
   exit code. File types: `.mex`, `.component`, `resource_tables/*.xml`,
   RTD example `.mex`.
 license: LA_OPT_Online Code Hosting NXP_Software_License
-allowed-tools: Read, Write, Edit, Grep, Bash(python:*), Bash(cmd:*), Bash(sh:*)
+allowed-tools: Read, Write, Edit, Grep, Bash
 metadata:
   author: NXP
   version: "1.0.0"

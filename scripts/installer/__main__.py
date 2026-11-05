@@ -168,12 +168,15 @@ FORBIDDEN_WINDOWS_SUBDIRS = (
 def validate_dest(dest: Path) -> None:
     """Raise ValueError when `dest` points at a system-critical location.
 
-    `dest` is expected to be an already-resolved absolute path. Resolving a
-    user-supplied string normalises away `..` segments but does not make the
-    result safe: an input such as `../../../../etc` still resolves to a real
-    system directory. This check is the guard that turns a dangerous
-    destination into a refusal instead of an extraction that overwrites
-    operating-system files.
+    Callers normally pass an already-resolved absolute path, but `dest` is
+    re-resolved here so the check cannot be bypassed by an unresolved input:
+    a value such as `/real/root/../..` compares unequal to `/` as a plain
+    Path yet resolves to it, and a symlinked destination could likewise point
+    somewhere far more dangerous than it looks. Resolving a user-supplied
+    string normalises away `..` segments but does not make the result safe -
+    `../../../../etc` still resolves to a real system directory. This check is
+    the guard that turns a dangerous destination into a refusal instead of an
+    extraction that overwrites operating-system files.
 
     Forbidden roots are themselves resolved before comparison so a symlinked
     system directory (for example /usr/lib -> /lib on merged-usr distros)
@@ -185,15 +188,24 @@ def validate_dest(dest: Path) -> None:
     if not dest.is_absolute():
         raise ValueError(f"Destination must be an absolute path: {dest}")
 
+    # Compare on the resolved path; report the raw input, which is what the
+    # user typed and therefore what they need to see in the error message.
+    try:
+        resolved_dest = dest.resolve(strict=False)
+    except OSError:
+        # Unresolvable (permission denied on a parent, ...): fall back to the
+        # literal path so validation still runs instead of crashing.
+        resolved_dest = dest
+
     if os.name == "nt":
         # Refuse a bare drive root such as "C:\" as well as the OS trees.
-        if dest.parent == dest:
+        if resolved_dest.parent == resolved_dest:
             raise ValueError(
                 f"Refusing to install directly into a drive root: {dest}"
             )
         # Anchor the forbidden list on the destination's own drive; using the
         # system drive here would let D:\Windows\System32 pass unnoticed.
-        drive_root = Path(dest.anchor)
+        drive_root = Path(resolved_dest.anchor)
         forbidden = [drive_root / sub for sub in FORBIDDEN_WINDOWS_SUBDIRS]
     else:
         forbidden = list(FORBIDDEN_POSIX_ROOTS)
@@ -206,7 +218,18 @@ def validate_dest(dest: Path) -> None:
             # denied, ...) cannot be the destination either; skip it rather
             # than aborting the whole validation.
             continue
-        if dest == resolved_root or dest.is_relative_to(resolved_root):
+        # The filesystem root ("/" on POSIX) is a parent of every absolute
+        # path, so an is_relative_to() test against it would reject every
+        # destination. Only a destination that IS the root must be refused;
+        # nesting under it (i.e. any normal absolute path) is allowed. The
+        # more specific system trees below still use the subtree test.
+        if resolved_root.parent == resolved_root:
+            if resolved_dest == resolved_root:
+                raise ValueError(
+                    f"Refusing to install into system directory {root}: {dest}"
+                )
+            continue
+        if resolved_dest == resolved_root or resolved_dest.is_relative_to(resolved_root):
             raise ValueError(
                 f"Refusing to install into system directory {root}: {dest}"
             )
@@ -262,15 +285,16 @@ def assert_dest_safe_at_write_time(dest: Path) -> None:
 
 # --- Pre-flight checks -------------------------------------------------------
 
-def check_python_version():
+def check_python_version() -> None:
     if sys.version_info < (3, 11):
         print(f"ERROR: Python 3.11 or newer is required. Found {sys.version}")
         sys.exit(1)
 
 
-def check_pip():
+def check_pip() -> None:
     result = subprocess.run(
         [sys.executable, "-m", "pip", "--version"],
+
         capture_output=True, text=True,
     )
     if result.returncode != 0:
@@ -325,7 +349,6 @@ def create_venv(dest: Path) -> Path:
     return py
 
 
-
 # --- Archive helpers ---------------------------------------------------------
 
 def get_this_zip() -> zipfile.ZipFile:
@@ -352,20 +375,77 @@ def list_whl_entries(zf: zipfile.ZipFile) -> list[str]:
     ]
 
 
-def _copy_zip_entry(zf: zipfile.ZipFile, entry: str, target: Path) -> None:
-    """Copy a single archive entry to target, creating parent directories."""
+def _assert_within(target: Path, base: Path, entry: str) -> None:
+    """Refuse an archive entry that would be written outside `base`.
+
+    Zip entry names come from the archive and are therefore untrusted: a
+    crafted name containing `..` segments (or an absolute path) would make
+    `base / entry` land outside the destination - the classic "zip slip".
+    Both sides are resolved before the containment test so a symlinked
+    component of the destination cannot be used to escape either.
+    """
+    resolved_base = base.resolve(strict=False)
+    resolved_target = target.resolve(strict=False)
+    if resolved_target != resolved_base and not resolved_target.is_relative_to(resolved_base):
+        raise ValueError(
+            f"Refusing to extract {entry!r}: it would escape the destination "
+            f"({resolved_target} is outside {resolved_base})."
+        )
+
+
+def _copy_zip_entry(
+    zf: zipfile.ZipFile,
+    entry: str,
+    target: Path,
+    base: Path | None = None,
+) -> None:
+    """Copy a single archive entry to target, creating parent directories.
+
+    When `base` is given, `target` must stay inside it; an entry that would
+    escape (zip slip) is refused instead of written. Callers that extract into
+    a user-chosen destination should always pass it.
+    """
+    if base is not None:
+        _assert_within(target, base, entry)
+
     if entry.endswith("/"):
         target.mkdir(parents=True, exist_ok=True)
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    with zf.open(entry) as src, open(target, "wb") as dst:
-        shutil.copyfileobj(src, dst)
-    # On POSIX, shell scripts are copied byte-for-byte and land with default
-    # (non-executable) permissions. Restore the execute bit so wrappers like
-    # run-mcp.sh can be launched directly (./run-mcp.sh) on Linux/macOS.
-    if os.name == "posix" and target.suffix == ".sh":
-        mode = os.stat(target).st_mode
-        os.chmod(target, mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    # Shell scripts must use LF line endings on POSIX. The archive may have
+    # been built on Windows where the working-tree copy has CRLF; a CRLF
+    # shebang makes the kernel look for an interpreter literally named
+    # "bash\r" and fail with "/usr/bin/env: 'bash\r': No such file or
+    # directory". Normalise CRLF -> LF for .sh files on POSIX so the bundled
+    # wrappers (run-mcp.sh, ...) are always runnable regardless of the build
+    # machine. Everything else is copied byte-for-byte.
+    #
+    # The condition is evaluated once and reused by the chmod step below so the
+    # two cannot drift apart.
+    is_posix_shell = os.name == "posix" and target.suffix == ".sh"
+
+    if is_posix_shell:
+        with zf.open(entry) as src:
+            data = src.read()
+        # A null byte means this is really binary content that merely carries a
+        # .sh suffix; rewriting its bytes would corrupt it, so copy verbatim.
+        if b"\x00" not in data:
+            data = data.replace(b"\r\n", b"\n")
+        target.write_bytes(data)
+    else:
+        with zf.open(entry) as src, target.open("wb") as dst:
+            shutil.copyfileobj(src, dst)
+
+    # On POSIX, shell scripts land with default (non-executable) permissions.
+    # Restore the execute bit so wrappers like run-mcp.sh can be launched
+    # directly (./run-mcp.sh) on Linux/macOS. The stat/chmod pair is not atomic,
+    # which is acceptable here: the file was just created by this process inside
+    # a directory the installer already validated as safe.
+    if is_posix_shell:
+        target.chmod(
+            target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+        )
 
 
 def _stage_whls(zf: zipfile.ZipFile, tmp_whl_dir: Path, whl_entries) -> None:
@@ -550,16 +630,19 @@ def extract_assets(
                     extracted_paths.add(entry)
                     entries.append(entry)
 
+        # base=dest activates the zip-slip guard: entry names come from the
+        # archive, so a crafted '..' path must not be able to write outside
+        # the destination the user chose and the installer validated.
         if comp_name == DEFAULT_COMPONENT:
             # Shared/common files are extracted as a silent background step.
             for entry in entries:
-                _copy_zip_entry(zf, entry, dest / entry)
+                _copy_zip_entry(zf, entry, dest / entry, base=dest)
         else:
             # One progress bar per component; skip components with no assets.
             total = len(entries)
             if total:
                 for count, entry in enumerate(entries, 1):
-                    _copy_zip_entry(zf, entry, dest / entry)
+                    _copy_zip_entry(zf, entry, dest / entry, base=dest)
                     _progress(comp_name, count, total, done=(count == total))
 
         # Stage WHL files for this component (silent background step, no bar).
@@ -600,7 +683,6 @@ def install_wheels(
     py = python_exe or sys.executable
     print("\n[2/3] Installing MCP packages via pip...")
 
-
     # Wheels we WANT installed after this run (selection + shared defaults).
     to_install_defs = {
         name: COMPONENTS[name]
@@ -638,7 +720,6 @@ def install_wheels(
             + sorted(all_suite_whl_names),
             capture_output=True,
         )
-
 
     if not whls_to_install:
         print("      (nothing selected to install)")
@@ -780,7 +861,7 @@ def print_success(dest: Path, used_venv: bool = False) -> None:
     print()
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="S32DS Agentic AI Installer",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -904,7 +985,39 @@ def main():
                     sys.exit(0)
                 skip_extraction = True
 
-    dest.mkdir(parents=True, exist_ok=True)
+    # Create the destination. A PermissionError here almost always means the
+    # user accepted a location that requires elevated privileges (for example
+    # the default /usr/local/NXP tree on POSIX). Turn the raw traceback into a
+    # clear, actionable message instead of an unhandled crash.
+    try:
+        dest.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        print(
+            f"ERROR: Permission denied creating {dest}.",
+            file=sys.stderr,
+        )
+        if os.name != "nt" and not running_as_root():
+            # sys.argv can legitimately be empty when the interpreter is
+            # embedded, so fall back to a sensible literal instead of raising
+            # IndexError while reporting another error.
+            script_name = Path(sys.argv[0]).name if sys.argv else "installer.pyz"
+            print(
+                "       This location requires elevated privileges. Either:\n"
+                f"         - re-run with sudo, e.g. sudo python3 {script_name}\n"
+                "         - or choose a destination under your home directory, "
+                "e.g. --dest ~/s32ds-agentic-ai",
+                file=sys.stderr,
+            )
+
+        else:
+            print(
+                "       Choose a destination you have write access to.",
+                file=sys.stderr,
+            )
+        sys.exit(2)
+    except OSError as exc:
+        print(f"ERROR: Could not create {dest}: {exc}", file=sys.stderr)
+        sys.exit(2)
 
     # Close the time-of-check/time-of-use window: the destination was
     # validated before it existed, so re-check the real path now that it does
@@ -920,7 +1033,6 @@ def main():
     python_exe = create_venv(dest) if use_venv else None
 
     preselect = [p.strip() for p in args.packages.split(",")] if args.packages else None
-
 
     with tempfile.TemporaryDirectory(prefix="nxp_mcp_install_") as tmp:
         tmp_whl_dir = Path(tmp) / WHL_DIR
@@ -941,7 +1053,6 @@ def main():
                 extract_assets(zf, dest, tmp_whl_dir, selected)
 
         install_wheels(tmp_whl_dir, selected, python_exe)
-
 
     # Reconcile the extracted gateway config against the user's selection
     # so unselected servers are marked disabled and the gateway does not

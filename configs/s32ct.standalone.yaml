@@ -43,4 +43,74 @@ settings:
   # Default subprocess timeout (seconds) for headless launcher invocations.
   timeout_s: 600
 
+  # S32CT REST / JSON-RPC server endpoint. A running S32 Configuration Tools
+  # instance serves its live JSON-RPC surface (rpc.discover + framework.*,
+  # pins.*, clocks.*, periph.*, ... methods) at
+  #   http://<jsonrpc_host>:<jsonrpc_port>/jsonrpc
+  # When that endpoint is reachable the live JSON-RPC methods are the PREFERRED
+  # action surface; the headless CLI actions are kept only as a fallback for
+  # older installs that do not serve JSON-RPC. jsonrpc_port is configurable in
+  # the S32CT settings; 11001 is the built-in default.
+  jsonrpc_port: 11001
+  jsonrpc_host: 127.0.0.1
+
+  # --- Headless -serverMode session lifecycle ---
+  # Controls what happens when a live JSON-RPC session is needed but none is
+  # reachable on jsonrpc_host:jsonrpc_port.
+  #
+  #   ask      (default) The MCP never launches S32CT on its own. search_actions
+  #            reports that no session is active and offers the explicit choices:
+  #            call s32ct.server_start (the MCP launches and owns a headless
+  #            instance), start S32CT in server mode manually, or keep using the
+  #            headless-CLI fallback actions.
+  #   managed  Unattended / CI: the MCP MAY auto-launch a headless instance on
+  #            first live need, without prompting, and owns its lifecycle.
+  #   attach   Only ever connect to an externally started instance; never
+  #            launch - not even on an explicit s32ct.server_start.
+  #   off      Headless-CLI only; the live JSON-RPC surface is not used.
+  server_mode: ask
+
+  # Multiple installations / multiple sessions
+  # -----------------------------------------
+  # A live session is identified by its JSON-RPC port, so the port is how an
+  # agent addresses one:
+  #
+  #   * omit `port`          -> the default jsonrpc_port below;
+  #   * pass `port`          -> that port's session, created on first use.
+  #
+  # Resolution for any port: an existing session of ours is reused; otherwise
+  # an instance already listening there is attached to (never launched twice);
+  # otherwise a new session is started. s32ct.server_start also accepts
+  # `installation_path`, so two S32CT installations can be driven at once by
+  # starting one session per installation on its own port (see
+  # s32ct.env_installs for what is installed, and s32ct.server_status with
+  # all_ports=true for what is running).
+  #
+  # Whenever a session exists for the port being used, every live JSON-RPC
+  # action is forwarded through it, inheriting the shared connection, the
+  # call_timeout_s below, and the bounded reconnect.
+
+  # Seconds to wait for a freshly launched instance to answer rpc.discover
+  # before declaring the launch failed. Values below 1 are clamped.
+  startup_timeout_s: 60
+
+  # Per JSON-RPC call socket timeout for the shared live session (distinct from
+  # the long `timeout_s` used for CLI launcher runs). Applies to every live
+  # action routed through a session. Values below 1 are clamped.
+  call_timeout_s: 30
+
+  # Bounded relaunch attempts for an MCP-managed session that has died. An
+  # externally attached session is never relaunched; its loss is reported.
+  reconnect_attempts: 1
+
+  # Grace period for framework.exit to let the process exit and release the
+  # port on shutdown before escalating to terminate/kill.
+  shutdown_timeout_s: 20
+
+  # Optional .mex loaded (-Load) when the MCP launches a managed instance.
+  preload_mex: ""
+
+  # Default `save` flag passed to framework.exit on graceful shutdown.
+  save_on_exit: false
+
 skills: ../skills/s32ct

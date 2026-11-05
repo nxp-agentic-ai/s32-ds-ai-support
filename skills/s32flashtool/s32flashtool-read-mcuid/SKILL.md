@@ -4,7 +4,7 @@ description: Read the MCU identification from a supported NXP S32 device using S
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32flashtool
   depends_on: '["s32flashtool-agent-rules-minimal", "s32flashtool-workflow-index"]'
   tags: '["s32flashtool", "cli", "mcuid", "identification", "read-only"]'
@@ -105,7 +105,7 @@ Before reading MCU ID, ensure:
 - Check supported target combinations if compatibility is uncertain:
   - `list_platform_files` action (bin_type="supported") and read the matching `supported_<platform>_devices.txt`.
 - Discover the communication port if the user did not provide one:
-  - the `cli_build_<op>` + `cli_execute` actions with `list_ports=true`.
+  - the `cli_build_list_interfaces` + `cli_execute` actions.
 - Confirm the installation is reachable if unsure:
   - `cli_execute` (version query).
 

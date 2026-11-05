@@ -12,6 +12,7 @@
 from dataclasses import dataclass, field
 
 from nxp.mcp.shared.config.models import BaseMcpServerConfig
+from nxp.mcp.s32ct.client.rpc_client import DEFAULT_JSONRPC_PORT, DEFAULT_JSONRPC_HOST
 
 
 @dataclass(slots=True)
@@ -45,13 +46,66 @@ class S32CTSettings:
 
         - ``timeout_s`` is the default subprocess timeout in seconds applied
           when a per-call ``timeout_s`` argument is not provided.
+
+        - ``jsonrpc_port`` is the TCP port of the S32CT REST / JSON-RPC server
+          (the ``rpc.discover`` endpoint served by a running S32 Configuration
+          Tools instance at ``http://<jsonrpc_host>:<jsonrpc_port>/jsonrpc``).
+          It is configurable on the S32CT side; the built-in default is 11001.
+          When an instance is reachable the live JSON-RPC methods are the
+          preferred (recommended) surface and the headless CLI actions become a
+          fallback for older installs that do not serve JSON-RPC.
+
+        - ``jsonrpc_host`` is the host the JSON-RPC server binds to; it is
+          normally the loopback interface (``127.0.0.1``).
+
+    Server-mode session lifecycle (headless ``-serverMode``):
+
+        - ``server_mode`` selects what happens when a live JSON-RPC session is
+          needed but none is reachable on ``jsonrpc_host:jsonrpc_port``:
+
+          * ``"ask"`` (default) - the MCP never launches S32CT on its own. It
+            reports that no session is active and offers the explicit choices:
+            call ``s32ct.server_start`` to have the MCP launch and own a
+            headless instance, start S32CT in server mode manually, or continue
+            with the headless-CLI fallback actions.
+          * ``"managed"`` - unattended / CI: the MCP is allowed to auto-launch a
+            headless instance on first live need without prompting. It owns the
+            process lifecycle (health, reconnect, graceful shutdown).
+          * ``"attach"`` - only ever connect to an externally started instance;
+            never launch one. (The pre-lifecycle behaviour.)
+          * ``"off"`` - headless-CLI only; the live JSON-RPC surface is not used.
+
+        - ``startup_timeout_s`` - how long to wait for a freshly launched
+          instance to answer ``rpc.discover`` before declaring the launch failed.
+        - ``call_timeout_s`` - per JSON-RPC call socket timeout for the shared
+          session (distinct from the long ``timeout_s`` used for CLI launcher
+          runs).
+        - ``reconnect_attempts`` - bounded relaunch attempts for an
+          MCP-managed session that has died. An externally attached session is
+          never relaunched; its loss is reported instead.
+        - ``shutdown_timeout_s`` - grace period for ``framework.exit`` to let the
+          process exit and release the port before escalating to terminate/kill.
+        - ``preload_mex`` - optional ``.mex`` appended as ``-Load <path>`` when
+          the MCP launches a managed instance.
+        - ``save_on_exit`` - default ``save`` flag passed to ``framework.exit``
+          on graceful shutdown of a managed session.
     """
 
     installation_path: str = ""
     mcu_data_root: str = ""
     documentation_path: str = ""
     timeout_s: int = 600
+    jsonrpc_port: int = DEFAULT_JSONRPC_PORT
+    jsonrpc_host: str = DEFAULT_JSONRPC_HOST
 
+    # Server-mode session lifecycle.
+    server_mode: str = "ask"
+    startup_timeout_s: int = 60
+    call_timeout_s: int = 30
+    reconnect_attempts: int = 1
+    shutdown_timeout_s: int = 20
+    preload_mex: str = ""
+    save_on_exit: bool = False
 
 @dataclass(slots=True)
 class S32CTMcpServerConfig(BaseMcpServerConfig):

@@ -20,8 +20,9 @@ Path strings in component definitions are relative to the repository root.
 create_deploy_package.py resolves them against PROJECT_ROOT at build time; the
 installer discovers assets by scanning the archive.
 
-The shared utility helpers (normalize, whl_dist_name, required_whl_names) live
-here so both the build script and the installer read from one implementation.
+The shared utility helpers (normalize, whl_dist_name, whl_version,
+required_whl_names) live here so both the build script and the installer read
+from one implementation.
 _manifest_extended.py re-exports them so the installer sees the same API
 whichever manifest was bundled.
 """
@@ -68,6 +69,18 @@ def whl_dist_name(filename) -> str:
     normalised to '-' so comparisons are reliable.
     """
     return normalize(Path(str(filename)).name.split("-")[0])
+
+
+def whl_version(filename) -> str:
+    """Return the version component from a wheel filename or path.
+
+    Wheel filenames are: {name}-{ver}-{pyver}-{abi}-{plat}.whl, and PEP 427
+    forbids '-' inside both {name} and {ver}, so the version is always the
+    second '-'-separated field. Returns an empty string when the filename
+    does not follow that layout.
+    """
+    parts = Path(str(filename)).name.split("-")
+    return parts[1] if len(parts) >= 5 else ""
 
 
 def required_whl_names(components: dict) -> set:
@@ -128,16 +141,6 @@ COMPONENTS = {
         "folders": [
             ("knowledge_db/bge-base-en-v1.5/compiler.lance", "knowledge_db/bge-base-en-v1.5/compiler.lance"),
             ("skills/compiler", "skills/compiler")
-        ]
-    },
-    "freemaster":   {
-        "whl": ["nxp-mcp-freemaster"],
-        "files": [
-            ("configs/freemaster.standalone.yaml", "configs/freemaster.standalone.yaml")
-        ],
-        "folders": [
-            ("knowledge_db/bge-base-en-v1.5/freemaster.lance", "knowledge_db/bge-base-en-v1.5/freemaster.lance"),
-            ("skills/freemaster", "skills/freemaster")
         ]
     },
     "s32ct":   {

@@ -22,6 +22,12 @@ load "C:/workspace/my_project/Debug/my_project.elf"
 symbol-file "C:/workspace/my_project/Debug/my_project.elf"
 ```
 
+For a USB-connected probe, use the bare `s32dbg` when a single probe is attached
+(the default - no colon and no value):
+`py _PROBE_IP = "s32dbg"`. When several USB probes are attached, add the MAC
+after the same `s32dbg:` prefix to select one, for example
+`py _PROBE_IP = "s32dbg:00:04:9F:AA:BB:CC"`.
+
 Linux paths (same flow; only the install/workspace paths differ):
 ```gdb
 py _PROBE_IP = "s32dbg:192.168.10.5"

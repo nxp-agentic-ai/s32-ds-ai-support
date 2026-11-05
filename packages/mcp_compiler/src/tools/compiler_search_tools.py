@@ -128,5 +128,6 @@ def register_compiler_search_tools(
             action_catalog=action_catalog,
             component_logger=logger,
             session_manager=session_manager,
+            server_name=MCP_SERVER_NAME,
         )
         return exec_outcome.to_response()

@@ -4,13 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxp-mcp-compiler"
-version = "1.0.0"
+version = "2.0.0"
 description = "Compiler MCP server - external toolchains (GCC, LAX, SPT)"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
-  "nxp-mcp-shared==1.0.0",
-  "fastmcp==3.3.1",
-  "pyyaml==6.0.3",
+  "nxp-mcp-shared>=2.0.0,<3",
 ]
 
 [tool.setuptools]

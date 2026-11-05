@@ -13,7 +13,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32debugger
   depends_on: '[s32debugger-ccs-execution-router, s32debugger-ccs-run-tcl-script]'
   tags: '[s32debugger, troubleshooting, diagnostics]'
@@ -70,6 +70,11 @@ Goal:   find the shallowest unproven layer before proposing retries
 | 3 | family-specific attach/init readiness beyond status | deeper family attach/init check |
 | 4 | GDB bridge/session orchestration | bridge status, loader config, session diagnostics |
 | 5 | ELF / symbol / breakpoint / run-control | `file`/`symbol-file`, load, breakpoints, PC/BT |
+
+Layer 0 applies only to an IP/Ethernet probe. When connecting over USB - the
+bare `s32dbg` for a single probe (default), or `s32dbg:<probe-mac>` for a
+specific probe among several - the reachability + telnet `who` occupancy triage
+is not applicable; skip it and start at Layer 1.
 
 ### 4. Apply the CCS-first observational rule when appropriate
 

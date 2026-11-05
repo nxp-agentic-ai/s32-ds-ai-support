@@ -1,4 +1,4 @@
-﻿# S32FlashTool Write RCON/EEPROM - CLI flow
+# S32FlashTool Write RCON/EEPROM - CLI flow
 
 Use this flow when:
 - the user asked for CLI or a command line workflow

@@ -21,15 +21,20 @@ Precedence in select_install():
   1. Explicit yaml_install path (YAML override).
   2. Newest auto-discovered S32DS install (highest version_tuple).
   3. None found.
+
+Set ``S32TRACE_INSTALL_ROOT`` (or ``NXP_INSTALL_ROOT``) to prepend extra
+scan roots (``os.pathsep``-separated) without editing the YAML config.
 """
 from __future__ import annotations
 
 import logging
 import os
-import re
+import platform
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
+
+from nxp.mcp.shared.install import parse_s32ds_version
 
 from nxp.mcp.s32trace.metadata.server import MCP_SERVER_NAME
 
@@ -54,22 +59,7 @@ class InstallInfo:
 # Version parsing
 # ---------------------------------------------------------------------------
 
-_S32DS_VERSION_RE = re.compile(
-    r"^S32DS\.(?P<major>\d+)\.(?P<minor>\d+)(?:\.(?P<patch>\d+))?$",
-    re.IGNORECASE,
-)
-
-
-def _parse_s32ds_version(dirname: str) -> tuple[tuple[int, ...], str]:
-    """Return (version_tuple, label) for a folder name like 'S32DS.3.6.9'."""
-    m = _S32DS_VERSION_RE.match(dirname)
-    if not m:
-        return (), ""
-    major = int(m["major"])
-    minor = int(m["minor"])
-    patch = int(m["patch"] or 0)
-    label = f"{major}.{minor}" + (f".{patch}" if patch else "")
-    return (major, minor, patch), label
+_parse_s32ds_version = parse_s32ds_version
 
 
 # ---------------------------------------------------------------------------
@@ -105,17 +95,36 @@ def _default_scan_roots() -> list[Path]:
     Matches the same set used by nxp.mcp.s32ct.tools.launcher so that both
     servers discover the same S32DS installs.  Non-existent entries are
     silently skipped by discover_installs().
+
+    S32TRACE_INSTALL_ROOT and NXP_INSTALL_ROOT are both additive (os.pathsep-
+    separated); when set they are prepended in listed order before the
+    OS-default roots.
     """
-    roots: list[Path] = [Path(r"C:\NXP")]
-    for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-        val = os.environ.get(env_var)
-        if val:
-            roots.append(Path(val) / "NXP")
-    roots.append(Path("/opt/nxp"))
-    roots.append(Path("/usr/local/NXP"))
-    home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
-    if home:
-        roots.append(Path(home) / "NXP")
+    roots: list[Path] = []
+
+    for env_name in ("S32TRACE_INSTALL_ROOT", "NXP_INSTALL_ROOT"):
+        env_val = os.environ.get(env_name, "")
+        for part in env_val.split(os.pathsep):
+            part = part.strip()
+            if part:
+                roots.append(Path(part))
+
+    if platform.system() == "Windows":
+        roots.append(Path(r"C:\NXP"))
+        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "USERPROFILE"):
+            val = os.environ.get(env_var)
+            if val:
+                roots.append(Path(val) / "NXP")
+    else:
+        roots.append(Path("/opt/NXP"))
+        roots.append(Path("/opt/nxp"))
+        roots.append(Path("/usr/local/NXP"))
+        roots.append(Path("/usr/local/nxp"))
+        home = os.environ.get("HOME")
+        if home:
+            roots.append(Path(home) / "NXP")
+            roots.append(Path(home) / "nxp")
+
     return roots
 
 
@@ -174,9 +183,11 @@ def _explicit_install_info(install: Path) -> Optional[InstallInfo]:
 
     Accepts two shapes the user might reasonably type:
 
-    1. S32DS install root  -- e.g. ``C:\\NXP\\S32DS.3.6.9``
+    1. S32DS install root  -- e.g. ``C:\\NXP\\S32DS.3.6.9`` (Windows) or
+       ``/opt/NXP/S32DS.3.6.9`` (Linux/macOS).
        (contains ``eclipse/plugins`` tree directly).
-    2. eclipse subfolder   -- e.g. ``C:\\NXP\\S32DS.3.6.9\\eclipse``
+    2. eclipse subfolder   -- e.g. ``C:\\NXP\\S32DS.3.6.9\\eclipse`` (Windows) or
+       ``/opt/NXP/S32DS.3.6.9/eclipse`` (Linux/macOS).
        (the install root is the parent directory).
 
     Returns None when the path does not look like a valid S32DS install that

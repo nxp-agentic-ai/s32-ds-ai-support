@@ -4,11 +4,13 @@ description: Perform S32SDAF / Volkano challenge-response authentication for a r
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-discovery-and-status, s32sdaf-register-key, s32sdaf-wrap-and-register, s32sdaf-hse2-authentication, s32sdaf-secure-debug-session]'
   tags: '[s32sdaf, volkano, smartcard, authentication, challenge-response, security]'
 ---
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 
 # Authenticate a Device with Challenge-Response
 
@@ -63,7 +65,7 @@ scheme_id/OID or an explicit HSE2/BootROM/HSE-FW context.
 3. **Route HSE2/selector-sensitive requests away.** Before calling the generic
    wrapper, check whether the request depends on `scheme_id`, `oid`, `key`, or
    key-name selection. If so, route to `s32sdaf-hse2-authentication`; the
-   generic wrapper is not equivalent to the raw `volkano.exe get_response`.
+   generic wrapper is not equivalent to the raw `volkano get_response`.
 4. **Confirm registration if uncertain.** Run `execute_action(action="discover", params={...})`.
    If the UID is missing, stop and redirect to `s32sdaf-register-key` or
    `s32sdaf-wrap-and-register`.

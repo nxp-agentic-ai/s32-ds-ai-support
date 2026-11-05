@@ -90,6 +90,7 @@ def register_debugger_tools(server, config):
             component_logger=logger,
             result_normalizer=normalize_s32debugger_execution_result,
             session_manager=session_manager,
+            server_name=MCP_SERVER_NAME,
             # timeout_seconds=30.0, optional parameter for timeout per action.
         )
         return exec_outcome.to_response()

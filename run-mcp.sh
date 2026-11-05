@@ -20,6 +20,12 @@
 #  Examples:
 #      bash run-mcp.sh nxp.mcp.gateway configs/gateway.stdio.yaml
 #      bash run-mcp.sh nxp.mcp.gateway configs/gateway.http.yaml
+#      bash run-mcp.sh nxp.mcp.s32debugger configs/s32debugger.standalone.yaml
+#
+#  The gateway (nxp.mcp.gateway) and the knowledge server
+#  (nxp.mcp.knowledge) are released from mcp-core. When they are
+#  not installed, any tool server can still be started standalone
+#  with its configs/<tool>.standalone.yaml file.
 # ============================================================
 
 set -euo pipefail
@@ -35,6 +41,7 @@ if [ $# -eq 0 ]; then
     echo "Example: $(basename "$0") nxp.mcp.gateway configs/gateway.stdio.yaml"
     exit 1
 fi
+MODULE="$1"
 
 # --- Move into project root ---
 cd "$SCRIPT_DIR" || {
@@ -53,6 +60,35 @@ fi
 # --- Verify python is available on PATH ---
 if ! command -v python >/dev/null 2>&1; then
     echo "[run-mcp] ERROR: 'python' not found on PATH. Install Python or create a .venv at \"$SCRIPT_DIR/.venv\"."
+    exit 1
+fi
+
+# --- Verify the requested module is installed ---
+if ! python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)" "$MODULE" >/dev/null 2>&1; then
+    case "$MODULE" in
+        nxp.mcp.gateway|nxp.mcp.knowledge)
+            {
+                echo "[run-mcp] ERROR: module '$MODULE' is not installed."
+                echo "It is released from mcp-core (https://github.com/nxp-agentic-ai/mcp-core), which is not installed in this environment."
+                echo "Pull 'gateway' / 'knowledge' package, or start a single tool server standalone instead:"
+                echo "    $(basename "$0") nxp.mcp.<tool> configs/<tool>.standalone.yaml"
+                echo "    for example: $(basename "$0") nxp.mcp.s32debugger configs/s32debugger.standalone.yaml"
+                echo "Available standalone configs:"
+                for cfg in "$SCRIPT_DIR"/configs/*.standalone.yaml; do
+                    [ -e "$cfg" ] || continue
+                    name="$(basename "$cfg")"
+                    [ "$name" = "knowledge.standalone.yaml" ] && continue
+                    echo "    configs/$name"
+                done
+            } >&2
+            ;;
+        *)
+            {
+                echo "[run-mcp] ERROR: module '$MODULE' is not installed in this environment."
+                echo "Pull the matching package."
+            } >&2
+            ;;
+    esac
     exit 1
 fi
 

@@ -4,7 +4,7 @@ description: Human-oriented onboarding and baseline workflow for installing, ins
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32flashtool
   depends_on: '["s32flashtool-agent-rules-minimal", "s32flashtool-workflow-index"]'
   tags: '["s32flashtool", "onboarding", "human-facing", "baseline"]'
@@ -157,7 +157,7 @@ Do not guess compatibility when documentation is available.
 If the user does not already know the port, discover it before attempting communication.
 
 Recommended tool:
-- the `cli_build_<op>` + `cli_execute` actions with `list_ports = true`
+- the `cli_build_list_interfaces` + `cli_execute` actions
 
 Important:
 - do not invent COM port values
@@ -254,7 +254,7 @@ Use these tools during baseline setup as appropriate:
   - list targets, flash algorithms, supported-device docs, examples
 
 - the `cli_build_<op>` + `cli_execute` actions
-  - discover available ports with `list_ports = true`
+  - discover available ports with the `cli_build_list_interfaces` + `cli_execute` actions
   - optionally inspect commands in preview mode in later workflows
 
 - the matching `gui_*` action

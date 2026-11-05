@@ -17,7 +17,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32trace
   tags: '[s32trace, configuration, etf, ddr, core, timestamp, sink, gta]'
 ---
@@ -178,6 +178,10 @@ any time -- you do not need to recreate the file to change one setting.
 
 **Secrets**
 - No secrets or PII are involved; no redaction required.
+
+**OS paths**
+- Windows install root example: `C:/NXP/S32DS.3.6.9`
+- Linux install root example: `/opt/NXP/S32DS.3.6.9`
 
 **Refuse-and-escalate**
 - No templates returned: S32DS may not be installed; ask for

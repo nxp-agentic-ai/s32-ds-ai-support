@@ -70,6 +70,12 @@ SEARCH_ACTIONS_DESCRIPTION = (
     "the IDE could not be started and that runtime data is unavailable, then you "
     "may answer from general/training knowledge, clearly noting it is not live "
     "data from this environment."
+    "\n\n"
+    "Any request to install, upgrade or provision an NXP tool is handled by the "
+    "local actions tool.detect, tool.install_offers, tool.install and "
+    "tool.install_from_artifact, which work even when nothing is installed. Read "
+    "skill://nxp_s32ds/s32ds-install-tools/SKILL.md via access_mcp_resource "
+    "first; never hand-write an installer command line."
 )
 
 EXECUTE_ACTION_DESCRIPTION = (
@@ -91,6 +97,12 @@ EXECUTE_ACTION_DESCRIPTION = (
     "the 'error' field) so they know the answer cannot come from live runtime "
     "data; you may then answer from general/training knowledge, clearly noting "
     "it is not live data from this environment."
+    "\n\n"
+    "Any request to install, upgrade or provision an NXP tool is handled by the "
+    "local actions tool.detect, tool.install_offers, tool.install and "
+    "tool.install_from_artifact, which work even when nothing is installed. Read "
+    "skill://nxp_s32ds/s32ds-install-tools/SKILL.md via access_mcp_resource "
+    "first; never hand-write an installer command line."
 )
 
 
@@ -160,5 +172,6 @@ def register_all_tools(server, config) -> None:
             action_catalog=action_catalog,
             component_logger=logger,
             result_normalizer=normalize_s32ds_execution_result,
+            server_name=MCP_SERVER_NAME,
         )
         return exec_outcome.to_response()

@@ -4,17 +4,19 @@ description: Wrap a plain device key using the smart card's public wrapping key 
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-register-key, s32sdaf-export-wrapkey, s32sdaf-wrap-key, s32sdaf-discovery-and-status]'
   tags: '[s32sdaf, volkano, smartcard, wrapping, key-management, security, registration, kuid, kuid_rf, kuid_pre_fa, odak, adk1, adk2]'
 ---
 
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
+
 # Wrap and Register a Key on the Smart Card
 
 Wrap a plain key using the smart card's public wrapping key and then register
 the wrapped result on the Volkano smart card. The wrap stage uses
-`volkano_utils.exe -cmd wrap_key` (not `volkano.exe`); the final registration
+`volkano_utils -cmd wrap_key` (not `volkano`); the final registration
 uses the generic `execute_action(action="register_key", params={...})` tool, which covers `KUID`,
 `KUID_RF`, `KUID_PRE_FA`, `ODAK`, `ADK1`, and `ADK2`.
 
@@ -39,7 +41,7 @@ intended wrapped vs plain registration, or inventing OIDs/indexes/keys.
 |------|------|------------|
 | Tool | `status` | verify MCP server / install state |
 | Tool | `execute_action(action="export_wrapkey", params={...})` | export the public wrapping key |
-| Tool | `execute_action(action="wrap_key", params={...})` | wrap plain key (backed by `volkano_utils.exe -cmd wrap_key`) |
+| Tool | `execute_action(action="wrap_key", params={...})` | wrap plain key (backed by `volkano_utils -cmd wrap_key`) |
 | Tool | `execute_action(action="register_key", params={...})` | generic final registration for all wrapped families |
 | Tool | `execute_action(action="discover", params={...})` | inspect registered UIDs before/after mutation |
 | Tool | `execute_action(action="find_installation")` | locate Volkano install |
@@ -62,7 +64,7 @@ intended wrapped vs plain registration, or inventing OIDs/indexes/keys.
 1. **Confirm readiness.** Use `status`; inspect card contents with
    `execute_action(action="discover", params={...})` if unsure. For explicit applet-version proof
    (1.4+/1.5+), route through `s32sdaf-discovery-and-status` and use
-   `volkano.exe --version` rather than inferring from command success.
+   `volkano --version` rather than inferring from command success.
 2. **Validate inputs locally.** UID hex (16/32); plain key hex. For OID-
    sensitive or index-sensitive families, validate per
    `references/key-families.md` (ODAK/ADK1/ADK2 need a 32-hex UID; ADK1/ADK2
@@ -71,7 +73,7 @@ intended wrapped vs plain registration, or inventing OIDs/indexes/keys.
    this card, call `execute_action(action="export_wrapkey", params={...})` and capture the result.
 4. **Wrap the plain key.** Call `execute_action(action="wrap_key", params={...})` with `plain_key`,
    exported `public_key`, optional `volkano_folder`. The underlying operation is
-   `volkano_utils.exe -cmd wrap_key`; if the wrapper reports command-construction
+   `volkano_utils -cmd wrap_key`; if the wrapper reports command-construction
    failures, treat it as a tooling defect and preserve that path. Validate the
    result is exactly 512 hex characters.
 5. **Register the wrapped key.** Call `execute_action(action="register_key", params={...})` with

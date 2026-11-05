@@ -10,7 +10,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32debugger
   depends_on: '[s32debugger-resolve-core-name-from-context, s32debugger-resolve-gdb-variant]'
   tags: '[s32debugger, gdb, connection]'
@@ -122,7 +122,10 @@ Then:
 **Do**
 - Set `_PROBE_IP`, `_SOC_NAME`, and `_CORE_NAME` before sourcing any init
   script.
-- Use `s32dbg:<probe-ip>` for `_PROBE_IP`.
+- Set `_PROBE_IP` by transport: `s32dbg:<probe-ip>` on an Ethernet probe, the
+  bare `s32dbg` for a single USB probe (default, no colon and no value), or
+  `s32dbg:<probe-mac>` only to disambiguate a specific probe among several USB
+  probes.
 - Use `symbol-file` explicitly when symbols are needed.
 
 **Do not**

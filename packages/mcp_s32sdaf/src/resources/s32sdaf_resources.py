@@ -58,13 +58,16 @@ def register_s32sdaf_resources(server, config) -> None:
                 - ODAK (wrapped, requires applet v1.5+ and 16-byte UID)
 
                 ## Installation auto-discovery
-                When no explicit installation path is provided, the server searches:
-                - C:/NXP/SDAF*   (S32 SDAF standalone installations)
-                - C:/NXP/S32DS*  (S32 Design Studio installations)
-                - C:/NXP/S32DBG*   (S32 Debugger standalone installations)
+                When no explicit installation path is provided, the server searches
+                platform-appropriate NXP roots for SDAF*/S32SDAF*/S32DS*/S32DBG*
+                installations (and the volkano binary on PATH):
+                - Windows: C:/NXP
+                - Linux:   ~/NXP, /opt/nxp, /opt/NXP
+                - Any OS:  the NXP_INSTALL_ROOT environment variable, when set
 
+                The volkano binary name is platform-aware (volkano.exe on Windows,
+                volkano on Linux). The newest version found is used automatically.
 
-                The newest version found is used automatically.
 
                 ## Skills available
                 - s32sdaf-auth-device       — challenge-response authentication

@@ -50,6 +50,14 @@ class S32DebuggerSessionManager:
         self.ccs_port = None
         self.config_file = None
 
+        # Interactive CCS JSON-RPC bridge (resident ccs.exe -script ccs_bridge.tcl).
+        # Distinct from the one-shot run_ccs_tcl state above.
+        self.ccs_bridge_pid = None
+        self.ccs_bridge_port = None
+        self.ccs_bridge_logfile = None
+
+
+
         # Session / IO state for controlled GDB sessions
         self.gdb_clients: dict[str, GdbClient] = {}
         self.active_gdb_client_id: str | None = None
@@ -136,26 +144,33 @@ class S32DebuggerSessionManager:
         """Return the platform-appropriate executable name (appends .exe on Windows)."""
         return name + (".exe" if os.name == "nt" else "")
 
-    def validate_installation_path(self, installation_path: str | Path | None) -> tuple[bool, list[str], Path | None]:
+    def validate_installation_path(self, installation_path: str | Path | None) -> tuple[bool, list[str], Path | None, list[str]]:
         normalized = self._normalize_installation_path(installation_path)
         if normalized is None:
-            return False, ["'installation_path' is required"], None
+            return False, ["'installation_path' is required"], None, []
 
         issues: list[str] = []
         gta_exe = normalized / "S32Debugger" / "Debugger" / "Server" / "gta" / self._exe("gta")
-        ccs_dir = normalized / "S32Debugger" / "Debugger" / "Server" / "CCS"
+        ccs_exe = normalized / "S32Debugger" / "Debugger" / "Server" / "CCS" / "bin" / self._exe("ccs")
         demo_utils = normalized / "S32Debugger" / "Debugger" / "scripts" / "utils" / "demo_utils.py"
 
         if not normalized.exists():
             issues.append(f"Path does not exist: {normalized}")
         if not gta_exe.exists():
             issues.append(f"Missing GTA executable: {gta_exe}")
-        if not ccs_dir.exists():
-            issues.append(f"Missing CCS directory: {ccs_dir}")
+        if not ccs_exe.exists():
+            issues.append(f"Missing CCS executable: {ccs_exe}")
         if not demo_utils.exists():
             issues.append(f"Missing demo_utils.py: {demo_utils}")
 
-        return len(issues) == 0, issues, normalized
+        # Scan for GDB executables once, against the candidate path. Both the
+        # standalone S32Debugger layout ('<root>/gdb') and the S32 Design Studio
+        # layout (several top-level 'gdb-*' folders) are covered by _scan_gdbs_in.
+        gdbs = self._scan_gdbs_in(normalized)
+        if not gdbs:
+            issues.append(f"No GDB executables (*{self._gdb_suffix()}) found under: {normalized}")
+
+        return len(issues) == 0, issues, normalized, gdbs
 
     def set_installation_path(self, installation_path: str | Path | None, allow_active_session: bool = False) -> str:
         if self.is_active_session and not allow_active_session:
@@ -164,13 +179,13 @@ class S32DebuggerSessionManager:
                 "Stop the active session first."
             )
 
-        ok, issues, normalized = self.validate_installation_path(installation_path)
+        ok, issues, normalized, gdbs = self.validate_installation_path(installation_path)
         if not ok or normalized is None:
             return "Error: Invalid S32Debugger installation path:\n- " + "\n- ".join(issues)
 
         self.runtime_installation_path = normalized
         self._refresh_config_generator()
-        self._refresh_installed_gdbs()
+        self._installed_gdbs_cache = gdbs
         return f"S32Debugger installation path set to: {normalized}"
 
     def _require_base_folder(self) -> Path:
@@ -247,43 +262,49 @@ class S32DebuggerSessionManager:
     def _strip_ansi(self, text: str) -> str:
         return self.ANSI_ESCAPE_RE.sub("", text)
 
-    def _scan_installed_gdbs(self) -> list[str]:
-        """Scan the installation's 'gdb/' folder for GDB executables.
+    @staticmethod
+    def _gdb_suffix() -> str:
+        return "gdb-py.exe" if os.name == "nt" else "gdb-py"
 
-        Recursively globs for files whose name ends with 'gdb-py.exe' on
-        Windows (or 'gdb-py' on other platforms), verifies each is a regular
-        file, and returns a de-duplicated list of resolved executable paths.
-        Only the raw path is reported; mapping a path to an architecture/variant
-        is left to the caller (documented in the skill) so no architecture
-        knowledge is hardcoded here.
-        """
+    def _scan_gdbs_in(self, base_folder: Path) -> list[str]:
+        """Scan a given installation base folder for GDB executables."""
+        suffix = self._gdb_suffix()
+        discovered: list[str] = []
+        seen: set[str] = set()
+        try:
+            gdb_roots = sorted(base_folder.glob("gdb*"))
+        except OSError:
+            return discovered
+
+        for gdb_root in gdb_roots:
+            try:
+                if not gdb_root.is_dir():
+                    continue
+            except OSError:
+                continue
+            for candidate in gdb_root.rglob("*"):
+                try:
+                    if not candidate.is_file():
+                        continue
+                except OSError:
+                    continue
+                if not candidate.name.lower().endswith(suffix):
+                    continue
+                resolved = str(candidate.resolve())
+                key = resolved.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                discovered.append(resolved)
+        return discovered
+
+    def _scan_installed_gdbs(self) -> list[str]:
+        """Scan the effective installation for GDB executables."""
         try:
             base_folder = self._require_base_folder()
         except ValueError:
             return []
-
-        gdb_root = base_folder / "gdb"
-        if not gdb_root.is_dir():
-            return []
-
-        suffix = "gdb-py.exe" if os.name == "nt" else "gdb-py"
-        discovered: list[str] = []
-        seen: set[str] = set()
-        for candidate in gdb_root.rglob("*"):
-            try:
-                if not candidate.is_file():
-                    continue
-            except OSError:
-                continue
-            if not candidate.name.lower().endswith(suffix):
-                continue
-            resolved = str(candidate.resolve())
-            key = resolved.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            discovered.append(resolved)
-        return discovered
+        return self._scan_gdbs_in(base_folder)
 
     def _refresh_installed_gdbs(self) -> None:
         """Populate the installed-GDB cache when a valid installation exists."""
@@ -566,12 +587,74 @@ class S32DebuggerSessionManager:
         finally:
             client.flush_output_line_buffers(source)
 
+    async def _await_bridge_ready(
+        self,
+        client: GdbClient,
+        *,
+        timeout: float = 30.0,
+        poll_interval: float = 0.5,
+    ) -> tuple[bool, str | None]:
+        """Block until the client's JSON-RPC bridge is ready (or fail); returns (ready, error)."""
+        if not client.bridge_port:
+            return False, "No JSON-RPC bridge port configured; cannot confirm bridge readiness"
+
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + timeout
+        port = int(client.bridge_port)
+
+        async def _client_alive() -> bool:
+            # Use subprocess returncode when available; else PID check (interactive path has no handle).
+            proc = client.process
+            if proc is not None:
+                return proc.returncode is None
+            return await asyncio.to_thread(ProcessUtils.is_pid_running, client.pid)
+
+        # Phase 1: wait for the bridge port to open while the process stays alive.
+        while loop.time() < deadline:
+            if not await _client_alive():
+                return False, (
+                    "GDB process exited during startup (board_init) before the "
+                    "JSON-RPC bridge became ready"
+                )
+            port_open = await asyncio.to_thread(
+                ProcessUtils.is_local_tcp_port_open, "127.0.0.1", port, 0.5
+            )
+            if port_open:
+                break
+            await asyncio.sleep(poll_interval)
+        else:
+            return False, (
+                f"Timed out after {timeout:g}s waiting for the JSON-RPC bridge "
+                f"port {port} to open"
+            )
+
+        # Phase 2: confirm the bridge actually responds (GDB reached idle).
+        while loop.time() < deadline:
+            if not await _client_alive():
+                return False, (
+                    "GDB process exited during startup (board_init) before the "
+                    "JSON-RPC bridge became ready"
+                )
+            try:
+                await asyncio.to_thread(
+                    send_jsonrpc, "127.0.0.1", port, "status", {}, timeout=2.0
+                )
+                return True, None
+            except Exception:
+                await asyncio.sleep(poll_interval)
+
+        return False, (
+            f"Timed out after {timeout:g}s waiting for the JSON-RPC bridge "
+            f"on port {port} to respond"
+        )
+
     async def start_gdb_client(
         self,
         gdb_client_id: str,
         gdb_path: str,
         config_file: str,
     ) -> str:
+
         """Start an interactive, bridge-enabled GDB client.
 
         Ensures GTA (the GDB server) is running (auto-starting it if needed),
@@ -658,9 +741,22 @@ class S32DebuggerSessionManager:
                 client.bridge_port = self._extract_bridge_port_from_config(self.config_file)
                 self.gdb_clients[client.session_id] = client
                 self.active_gdb_client_id = client.session_id
+
+                # Confirm the bridge is ready before reporting success (catches death during board_init).
+                ready, ready_error = await self._await_bridge_ready(client)
+                if not ready:
+                    client.connected = False
+                    client.mark_last_error(ready_error)
+                    # Clear the dead process handle; keep the client registered for inspection.
+                    self.reconcile_gdb_clients_state()
+                    return (
+                        f"Error: GDB client '{client.session_id}' started (PID: {pid}) but the "
+                        f"JSON-RPC bridge did not become ready: {ready_error}"
+                    )
+                client.connected = True
                 return (
                     f"Started interactive GDB client '{client.session_id}' (PID: {pid}), "
-                    f"bridge_port={client.bridge_port}"
+                    f"bridge_port={client.bridge_port}, bridge_ready=true, connected=true"
                 )
 
             process = await asyncio.create_subprocess_exec(
@@ -679,15 +775,30 @@ class S32DebuggerSessionManager:
             self.active_gdb_client_id = client.session_id
             client.stdout_task = asyncio.create_task(self._consume_stream(client, process.stdout, "stdout"))
             client.stderr_task = asyncio.create_task(self._consume_stream(client, process.stderr, "stderr"))
+
+            # Confirm the bridge is ready before reporting success (catches death during board_init).
+            ready, ready_error = await self._await_bridge_ready(client)
+            if not ready:
+                client.connected = False
+                client.mark_last_error(ready_error)
+                # Clear the dead process handle; keep the client registered for inspection.
+                self.reconcile_gdb_clients_state()
+                return (
+                    f"Error: GDB client '{client.session_id}' started (PID: {client.pid}) but the "
+                    f"JSON-RPC bridge did not become ready: {ready_error}"
+                )
+            client.connected = True
             return (
                 f"Started GDB client '{client.session_id}' (PID: {client.pid}), "
-                f"bridge_port={client.bridge_port}"
+                f"bridge_port={client.bridge_port}, bridge_ready=true, connected=true"
             )
         except Exception as e:
             return f"Error starting GDB client: {e}"
 
     def get_gdb_client_status(self, gdb_client_id: str) -> dict:
         """Return the per-client status dictionary for a single GDB client."""
+        # Reconcile first so a process that died after startup reports running=false with last_error set.
+        self.reconcile_gdb_clients_state()
         client = self.gdb_clients.get(gdb_client_id)
         if client is None:
             return {
@@ -1097,8 +1208,221 @@ class S32DebuggerSessionManager:
             stderr_text,
         )
 
+    # ======================================================================
+    # Interactive CCS JSON-RPC bridge (resident session)
+    # ======================================================================
+    #
+    # Mirrors the GDB interactive model: launch CCS ONCE running
+    # ccs_bridge.tcl in resident mode (via the same sanctioned
+    # 'ccs(.exe) -script <tcl>' invocation as run_ccs_tcl, but WITHOUT waiting
+    # for it to exit), then drive it with per-command JSON-RPC round-trips over
+    # the embedded TCP bridge. The bridge port is passed via the
+    # CCS_BRIDGE_PORT environment variable and resident mode is enabled via
+    # CCS_BRIDGE_RESIDENT, so no wrapper script is needed.
+
+    # How long to wait for the resident bridge's TCP port to accept
+    # connections before declaring the launch failed. ccs.exe is a
+    # GUI-subsystem binary whose stdout is swallowed, so readiness can only be
+    # observed by connecting to the port.
+    CCS_BRIDGE_READY_TIMEOUT_S = 30.0
+
+    def _get_ccs_bridge_script_path(self) -> Path:
+        """Absolute path to the bundled ccs_bridge.tcl resident bridge script."""
+        return Path(__file__).resolve().parent.parent / "resources" / "ccs_bridge.tcl"
+
+    def _resolve_ccs_bridge_log_dir(self) -> Path:
+        """Directory for the CCS bridge logfile.
+
+        Prefer the same directory the MCP server's own Python log writes to (the
+        FileHandler configured from the server YAML, e.g. ../.tmp/logs), so all
+        MCP-related logs stay together. Fall back to a '.tmp/logs' directory
+        under the current working directory when no file handler is configured.
+        """
+        candidates = list(logger.handlers) + list(logging.getLogger().handlers)
+        for handler in candidates:
+            base = getattr(handler, "baseFilename", None)
+            if base:
+                try:
+                    return Path(base).resolve().parent
+                except Exception:
+                    continue
+        return (Path.cwd() / ".tmp" / "logs").resolve()
+
+    def _ccs_bridge_logfile_path(self, port: int) -> Path:
+        """Compute (and ensure the directory for) the CCS bridge logfile path."""
+        log_dir = self._resolve_ccs_bridge_log_dir()
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        return log_dir / f"ccs_bridge_{port}.log"
+
+
+    def is_ccs_bridge_running(self) -> bool:
+        """True when a resident CCS bridge process is tracked and still alive."""
+        return self.ccs_bridge_pid is not None and ProcessUtils.is_pid_running(self.ccs_bridge_pid)
+
+    async def start_ccs_bridge(self, port: int) -> str:
+        """Start the resident CCS JSON-RPC bridge and wait until its port is ready.
+
+        Launches 'ccs(.exe) -script ccs_bridge.tcl' non-blocking (the only
+        sanctioned way to run a TCL script through CCS), with CCS_BRIDGE_PORT
+        and CCS_BRIDGE_RESIDENT set in the environment. Returns a human-readable
+        status string; errors are prefixed with 'Error:'.
+        """
+        message = self.require_installation_path()
+        if message:
+            return message
+
+        if self.is_ccs_bridge_running():
+            return (
+                f"CCS bridge is already running (PID: {self.ccs_bridge_pid}), "
+                f"port={self.ccs_bridge_port}"
+            )
+
+        try:
+            ccs_path = self.get_ccs_path()
+        except ValueError as exc:
+            return f"Error: {exc}"
+        if not ccs_path.exists():
+            return f"Error: CCS executable not found at {ccs_path}"
+
+        bridge_script = self._get_ccs_bridge_script_path()
+        if not bridge_script.exists():
+            return f"Error: CCS bridge script not found at {bridge_script}"
+
+        if ProcessUtils.is_local_tcp_port_open("127.0.0.1", port, timeout=0.5):
+            return (
+                f"Error: TCP port {port} is already in use; choose a different "
+                f"bridge port or stop the process using it"
+            )
+
+        cwd = str(ccs_path.parent)
+        args = ["-script", str(bridge_script)]
+        logfile = self._ccs_bridge_logfile_path(port)
+        # Local UTC offset in seconds, so the bridge's dependency-free timestamp
+        # fallback can render host local time when `clock format` is unavailable
+        # in the CCS interpreter.
+        try:
+            tz_offset = int(round(datetime.now().astimezone().utcoffset().total_seconds()))
+        except Exception:
+            tz_offset = 0
+        env_updates = {
+            "CCS_BRIDGE_RESIDENT": "1",
+            "CCS_BRIDGE_PORT": str(port),
+            "CCS_BRIDGE_LOG": str(logfile),
+            "CCS_BRIDGE_TZ_OFFSET": str(tz_offset),
+        }
+
+
+
+        try:
+            if os.name == "nt":
+                pid, msg = await ProcessUtils.start_windows_interactive_process(
+                    str(ccs_path), args, cwd, env_updates=env_updates
+                )
+                if not pid:
+                    return msg
+                self.ccs_bridge_pid = pid
+            else:
+                env = dict(os.environ)
+                env.update(env_updates)
+                process = await asyncio.create_subprocess_exec(
+                    str(ccs_path),
+                    "-nogfx",
+                    *args,
+                    cwd=cwd,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    env=env,
+                )
+                self.ccs_bridge_pid = process.pid
+        except Exception as exc:
+            return f"Error launching CCS bridge: {exc}"
+
+        self.ccs_bridge_port = port
+        self.ccs_bridge_logfile = str(logfile)
+
+        # Readiness: poll-connect to the port (stdout is unreliable under ccs.exe).
+
+        deadline = asyncio.get_event_loop().time() + self.CCS_BRIDGE_READY_TIMEOUT_S
+        while asyncio.get_event_loop().time() < deadline:
+            if ProcessUtils.is_local_tcp_port_open("127.0.0.1", port, timeout=1.0):
+                return (
+                    f"Started CCS JSON-RPC bridge (PID: {self.ccs_bridge_pid}), "
+                    f"port={port}"
+                )
+            if not ProcessUtils.is_pid_running(self.ccs_bridge_pid):
+                self.ccs_bridge_pid = None
+                self.ccs_bridge_port = None
+                return "Error: CCS bridge process exited before its port became ready"
+            await asyncio.sleep(0.25)
+
+        # Timed out waiting for readiness: clean up the stray process.
+        await self.stop_ccs_bridge()
+        return (
+            f"Error: CCS bridge port {port} did not become ready within "
+            f"{self.CCS_BRIDGE_READY_TIMEOUT_S:.0f}s"
+        )
+
+    async def stop_ccs_bridge(self) -> str:
+        """Stop the resident CCS bridge: send 'quit', then kill the process if needed."""
+        if self.ccs_bridge_pid is None and self.ccs_bridge_port is None:
+            return "No active CCS bridge"
+
+        pid = self.ccs_bridge_pid
+        port = self.ccs_bridge_port
+
+        # Best-effort graceful shutdown via the bridge's own 'quit' method.
+        if port:
+            try:
+                await asyncio.to_thread(
+                    send_jsonrpc, "127.0.0.1", int(port), "quit", {}, timeout=2.0
+                )
+            except Exception:
+                pass
+
+        # Give it a moment to exit on its own after 'quit'.
+        for _ in range(8):
+            if pid is None or not ProcessUtils.is_pid_running(pid):
+                break
+            await asyncio.sleep(0.25)
+
+        message = "Stopped CCS bridge"
+        if pid is not None and ProcessUtils.is_pid_running(pid):
+            if await asyncio.to_thread(ProcessUtils.taskkill_pid, pid):
+                message = f"Stopped CCS bridge (PID: {pid}, force-terminated)"
+            else:
+                message = f"Failed to stop CCS bridge process (PID: {pid})"
+        elif pid is not None:
+            message = f"Stopped CCS bridge (PID: {pid})"
+
+        self.ccs_bridge_pid = None
+        self.ccs_bridge_port = None
+        # Keep ccs_bridge_logfile so the last session's log path can still be
+        # reported after stop; it is overwritten on the next start.
+        return message
+
+    def get_ccs_bridge_status(self) -> dict:
+        """Return the status of the resident CCS bridge."""
+        running = self.is_ccs_bridge_running()
+        port_open = (
+            ProcessUtils.is_local_tcp_port_open("127.0.0.1", self.ccs_bridge_port, timeout=1.0)
+            if self.ccs_bridge_port else False
+        )
+        return {
+            "running": running,
+            "pid": self.ccs_bridge_pid,
+            "port": self.ccs_bridge_port,
+            "port_open": port_open,
+            "logfile": self.ccs_bridge_logfile,
+        }
+
+
     # config file part
     async def generate_config_from_template(
+
         self,
         soc_family: str,
         script_type: str,

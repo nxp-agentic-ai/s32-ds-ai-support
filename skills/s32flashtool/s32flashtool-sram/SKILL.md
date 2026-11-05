@@ -4,7 +4,7 @@ description: Load a binary into SRAM and execute it on a supported NXP S32 devic
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32flashtool
   depends_on: '["s32flashtool-agent-rules-minimal", "s32flashtool-workflow-index", "s32flashtool-rpc-api"]'
   tags: '["s32flashtool", "cli", "gui", "rpc", "sram", "execute", "not persistent"]'
@@ -101,7 +101,7 @@ Use concrete discovery tool calls instead of guessing. The following hints map e
   - `list_platform_files` action (bin_type="blob")
   - `list_platform_files` action (bin_type="example_pdf").
 - Discover available communication ports if the port is unknown:
-  - the `cli_build_<op>` + `cli_execute` actions with `list_ports=true`.
+  - the `cli_build_list_interfaces` + `cli_execute` actions.
 - Identify the processor on the connected board when family is uncertain:
   - apply skill `s32flashtool-read-mcuid` (uses `cli_build_mcuid` + `cli_execute`).
 

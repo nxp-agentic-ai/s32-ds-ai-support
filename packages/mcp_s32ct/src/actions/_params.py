@@ -129,17 +129,37 @@ APPLY_USE_CASE = _p(
 
 SET_VALUES = _p(
     "set_values",
-    "One or more '<setting-id>=<value>' assignments applied via -SetValue.",
+    "One or more '<setting-id>=<value>' assignments. The headless CLI applies "
+    "them (-SetValue) only for the GTM tool. For Clocks, when a live session is "
+    "reachable and no other option is given, they are written over JSON-RPC "
+    "(clocks.setSetting) and left unsaved in the session. For Pins and "
+    "Peripherals use pins.setPinProperty / periph.setSetting.",
     type="array",
     items={"type": "string"},
 )
 
 GET_VALUES = _p(
     "get_values",
-    "One or more setting ids to read back via -GetValue. Returned under the "
-    "'values' key of the response.",
+    "One or more setting ids to read, returned under 'values'. The headless "
+    "CLI reads them (-GetValue) only for the GTM tool. For Clocks, when a live "
+    "session is reachable and no other option is given, they are read over "
+    "JSON-RPC (clocks.getSetting); ids that cannot be read are listed under "
+    "'unread'. For Pins and Peripherals use pins.getPinProperties / "
+    "periph.getSetting.",
     type="array",
     items={"type": "string"},
+)
+
+ON_OPEN_CONFIG = _p(
+    "on_open_config",
+    "Only used when the call runs on the live session, which has one "
+    "configuration open at a time. 'ask' (default) stops with "
+    "CONFIRMATION_REQUIRED if loading project_path would replace another "
+    "configuration or unsaved changes; after asking the user, retry with "
+    "'save' (save the open one first) or 'replace' (discard it).",
+    type="string",
+    enum=["ask", "save", "replace"],
+    default="ask",
 )
 
 

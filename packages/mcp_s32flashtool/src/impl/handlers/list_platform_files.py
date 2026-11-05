@@ -117,5 +117,6 @@ async def list_platform_files_handler(
             "filter": active_filter,
             "entries": data,
             "count": len(data) if isinstance(data, list) else None,
+            "workflow_hint": "read the supported doc first or use knowledgebase search"
         },
     }

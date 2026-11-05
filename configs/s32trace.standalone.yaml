@@ -11,4 +11,4 @@ settings:
   rest_host: "localhost"
   rest_port: 0
 
-skills: skills/s32trace
+skills: ../skills/s32trace

@@ -14,7 +14,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32trace
   tags: '[s32trace, analysis, csv, elf, dwarf, trace-view, optimization]'
 ---
@@ -78,7 +78,8 @@ analysis.load_trace        -> returns trace_id + load summary
 1. Call `search_actions(query="analysis load trace")` to confirm the action
    name and input schema.
 2. Ask the user for the CSV and ELF paths.  When the user provides a folder
-   such as `C:\..\.AnalysisData\trace_0`, look for `*.csv` and `*.elf` inside.
+   such as `C:\..\.AnalysisData\trace_0` (Windows) or
+   `~/.AnalysisData/trace_0` (Linux), look for `*.csv` and `*.elf` inside.
    Ask for `source_root` separately; never guess it.
 3. Call `execute_action(action_name="analysis.load_trace", params={...})`.
    Record `trace_id` from the result -- it is required by every subsequent call.

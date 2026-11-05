@@ -20,6 +20,12 @@ REM
 REM  Examples:
 REM      run-mcp.bat nxp.mcp.gateway configs\gateway.stdio.yaml
 REM      run-mcp.bat nxp.mcp.gateway configs\gateway.http.yaml
+REM      run-mcp.bat nxp.mcp.s32debugger configs\s32debugger.standalone.yaml
+REM
+REM  The gateway (nxp.mcp.gateway) and the knowledge server
+REM  (nxp.mcp.knowledge) are released from mcp-core. When they are
+REM  not installed, any tool server can still be started standalone
+REM  with its configs\<tool>.standalone.yaml file.
 REM ============================================================
 
 setlocal
@@ -35,6 +41,7 @@ if "%~1"=="" (
     echo Example: %~nx0 nxp.mcp.gateway configs\gateway.stdio.yaml
     exit /b 1
 )
+set "MODULE=%~1"
 
 REM --- Move into project root ---
 cd /d "%SCRIPT_DIR%" || (
@@ -56,8 +63,33 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM --- Verify the requested module is installed ---
+python -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)" "%MODULE%" >nul 2>&1
+if errorlevel 1 goto module_missing
+
 REM --- Run python with all passed arguments ---
 python -m %*
 set "EXITCODE=%ERRORLEVEL%"
+goto end
 
+:module_missing
+if /I "%MODULE%"=="nxp.mcp.gateway" goto core_missing
+if /I "%MODULE%"=="nxp.mcp.knowledge" goto core_missing
+>&2 echo [run-mcp] ERROR: module '%MODULE%' is not installed in this environment.
+>&2 echo Pull the matching package.
+set "EXITCODE=1"
+goto end
+
+:core_missing
+>&2 echo [run-mcp] ERROR: module '%MODULE%' is not installed.
+>&2 echo It is released from mcp-core (https://github.com/nxp-agentic-ai/mcp-core), which is not installed in this environment.
+>&2 echo Re-run the installer and select the 'gateway' / 'knowledge' package, or start a single tool server standalone instead:
+>&2 echo     %~nx0 nxp.mcp.^<tool^> configs\^<tool^>.standalone.yaml
+>&2 echo     for example: %~nx0 nxp.mcp.s32debugger configs\s32debugger.standalone.yaml
+>&2 echo Available standalone configs:
+for %%F in ("%SCRIPT_DIR%configs\*.standalone.yaml") do if /I not "%%~nxF"=="knowledge.standalone.yaml" >&2 echo     configs\%%~nxF
+set "EXITCODE=1"
+goto end
+
+:end
 endlocal & exit /b %EXITCODE%

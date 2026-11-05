@@ -13,7 +13,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32debugger
   tags: '[s32debugger, ccs, execution]'
 ---
@@ -35,6 +35,14 @@ and the `.tcl` script exist, launches `<ccs> -script <path>`, and returns the
 result. This skill owns the workflow, evidence, and interpretation around that
 call.
 
+`control.run_ccs_tcl` is one-shot: it runs a whole self-contained script and the
+CCS process exits. If the user instead wants to start CCS once and send several
+commands to the same live session (the GDB-equivalent interactive flow), that is
+a different mechanism owned by `s32debugger-ccs-interactive-session`
+(`control.start_ccs` + `control.ccs_command` + `control.stop_ccs`). Do not
+emulate an interactive session by calling `control.run_ccs_tcl` repeatedly; each
+call is a fresh CCS process with no shared chain/connection state.
+
 ## When to use
 
 Use this skill when:
@@ -50,6 +58,8 @@ Do **not** use this skill for:
   `s32debugger-ccs-execution-router`.
 - Generating the Tcl script body; use
   `s32debugger-ccs-generate-self-contained-tcl`.
+- Driving a persistent, interactive CCS session (start once, send many
+  commands); use `s32debugger-ccs-interactive-session`.
 
 ## Quickstart
 
@@ -100,13 +110,23 @@ Consume:  the action's "Error:" string if <ccs> or the script is missing;
           do not reconstruct the CCS path yourself
 ```
 
-### 3. Triage probe occupancy before CCS startup when probe IP is known
+### 3. Triage probe occupancy before CCS startup when connecting to an IP/Ethernet probe
 
 ```
 Check: reachability -> open telnet session -> run `who` inside it
 Rule:  a `ccs` process in the `who` output == busy; no `ccs` process == ready
 Rule:  stop immediately if a `ccs` process already owns the probe
+Rule:  skip this triage entirely for any USB connection - the bare
+       `config cc s32dbg` (single probe) or `config cc s32dbg:<probe-mac>`
+       (specific probe); it applies only to IP/Ethernet probes
 ```
+
+The connection form depends on the transport: a probe IP for Ethernet
+(`config cc s32dbg:<probe-ip>`), the bare `config cc s32dbg` for a single USB
+probe, or `config cc s32dbg:<probe-mac>` (e.g. `config cc s32dbg:00:04:9F:AA:BB:CC`)
+to pick one of several USB probes. Only IP/Ethernet targets get the reachability
++ telnet `who` triage.
+
 
 ### 4. Classify the proof command before choosing a capture path
 
@@ -138,8 +158,11 @@ execute_action(action_name="control.run_ccs_tcl",
 Use this order for the minimum evidence path when running a CCS Tcl script:
 1. confirm the installation path is set, then pass the absolute `.tcl` path to
    the action (the action resolves and validates `<ccs>` and the script)
-2. if a probe IP is known, do reachability -> telnet `who` -> stop if busy
+2. if connecting to an IP/Ethernet probe, do reachability -> telnet `who` ->
+   stop if busy; skip this step for any USB connection (bare `s32dbg` or
+   `s32dbg:<probe-mac>`)
 3. launch the script via `control.run_ccs_tcl`
+
    unless the user explicitly wants visible CCS
 4. verify the CCS process actually starts
 5. verify the Tcl script is accepted and begins execution
@@ -164,6 +187,9 @@ Rule:   if this workflow starts the CCS executable (`ccs` / `ccs.exe`),
         unless the user explicitly asks to keep CCS open
 Rule:   preserve the mandated checkpoint; change the capture method, not the
         target command sequence
+Rule:   when a script rebuilds a chain within one CCS run, it must `delete all`
+        before the new config cc / config_chain (see
+        `references/authoring-procedure.md` -> "Rebuild a chain with delete all")
 ```
 
 ## Guardrails
@@ -205,15 +231,33 @@ Rule:   preserve the mandated checkpoint; change the capture method, not the
 - If a checkpoint is visible in CCS but empty in command substitution or
   redirected stdout/stderr, treat that as a capture-path problem first and
   switch to Tcl-side capture of printed output.
+- If `config cc` fails with "Maximum number of Command Converters reached", or a
+  rebuilt chain misbehaves, suspect a missing `delete all` before the rebuild
+  rather than a probe/target fault.
 
 **Do**
 - Treat this skill as the only documented caller of `control.run_ccs_tcl`; let
   the router and generation skills classify and author, not execute.
-- Prefer `s32dbg:<probe-ip>` in new user-facing recommendations.
+- Choose the connection form by transport in new user-facing recommendations:
+  `s32dbg:<probe-ip>` for IP/Ethernet probes; the bare `s32dbg` for a single USB
+  probe; `s32dbg:<probe-mac>` only to disambiguate among multiple USB probes.
+  Skip the reachability + telnet `who` triage for any USB connection.
 - Prefer readable `display` output for discovery and status checkpoints when
   supported by the script.
+
 - Separate probe availability, chain configuration, target/core actions, and
   capture method in the final report.
+- Before running a script with per-core register/memory operations, verify its
+  preconditions (chain position from `display ccs::get_config_chain`,
+  `set ::littleendian(<pos>) 1` per target position, lowercase register names)
+  and map their runtime error signatures per `references/authoring-procedure.md`
+  -> "Per-core register/memory checkpoint preconditions" and the "Ordered
+  interpretation rules".
+- Before running a script that rebuilds a chain within one CCS run, verify it
+  issues `delete all` before the new `config cc` / `config_chain` (see
+  `references/authoring-procedure.md` -> "Rebuild a chain with delete all").
+
+
 
 **Do not**
 - Re-derive or hardcode the CCS executable path; the action owns resolution and
@@ -235,9 +279,11 @@ Rule:   preserve the mandated checkpoint; change the capture method, not the
 - Generic discovery success plus family-specific failure isolates the problem
   above generic visibility and below full debugger workflow.
 - Family-specific core-status success proves attach readiness, not full
-  load/run/reset or breakpoint behavior.
+  load/run or breakpoint behavior.
 - Empty redirected stdout/stderr do not, by themselves, prove that a display-
   oriented CCS checkpoint failed to run.
+- "Maximum number of Command Converters reached" means a prior chain/connection
+  was not cleared with `delete all`, not a probe/target fault.
 
 ### Result contract
 
@@ -274,18 +320,22 @@ A good execution result should contain:
 6. If a display-oriented command is required, verify that the capture path is
    appropriate for printed output rather than relying only on command
    substitution or OS-level redirection.
-7. Interpret results without collapsing layers: probe occupancy, probe
+7. If the script rebuilds a chain within one CCS run, verify `delete all`
+   precedes the new `config cc` / `config_chain`.
+8. Interpret results without collapsing layers: probe occupancy, probe
    connectivity, generic discovery, family-specific attach, and higher-level
    GDB implications.
-8. Verify the first sufficient readable checkpoint was reached without
+9. Verify the first sufficient readable checkpoint was reached without
    exploratory detours.
-9. Return launch mode, execution evidence, validation breakdown,
-   interpretation, and next best action.
+10. Return launch mode, execution evidence, validation breakdown,
+    interpretation, and next best action.
 
 ## Out of scope
 
 - Choosing the CCS workflow before routing/classification.
 - Authoring or rewriting the Tcl script body from scratch.
+- Driving a persistent interactive CCS session (see
+  `s32debugger-ccs-interactive-session`).
 - Treating UI launch as execution proof.
 - Guessing family-specific init or syntax corrections without KB evidence.
 
@@ -297,4 +347,4 @@ A good execution result should contain:
   anti-patterns, and reporting cues.
 - Related skills: `s32debugger-ccs-execution-router`,
   `s32debugger-ccs-generate-self-contained-tcl`,
-  `s32debugger-error-resolution`
+  `s32debugger-ccs-interactive-session`, `s32debugger-error-resolution`

@@ -4,11 +4,13 @@ description: Perform safe read-only discovery and readiness checks for S32SDAF /
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-kb-entrypoint, s32sdaf-auth-device, s32sdaf-register-key, s32sdaf-wrap-and-register, s32sdaf-secure-debug-session]'
   tags: '[s32sdaf, volkano, discovery, status, smartcard, readiness, diagnostics, security]'
 ---
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 
 # S32SDAF Discovery and Status
 
@@ -40,7 +42,7 @@ input schema first with `search_actions`.
 | Tool | `status` | server reachability, config status, default Volkano install |
 | Tool | `search_actions` | find the action name + input schema for the task |
 | Action | `find_installation` | `execute_action(action="find_installation")` - list installed Volkano locations on disk |
-| Command | `volkano.exe --version` | read Volkano/DLL/applet version, max UIDs, wrapping-key availability |
+| Command | `volkano --version` | read Volkano/DLL/applet version, max UIDs, wrapping-key availability |
 | Action | `discover` | `execute_action(action="discover", params={...})` - inspect UIDs/keys registered on the smart card |
 
 Inputs (all optional, passed inside `params`): `volkano_folder`, `password`,
@@ -75,7 +77,7 @@ first, then `result` or `error`.
    only when `status` did not already provide a usable installations list /
    recommended path (e.g. it returned null or the user wants a fresh disk
    re-scan). If `status` already answered the question, skip this call.
-4. Explicitly verify version with `volkano.exe --version` when the user asks for
+4. Explicitly verify version with `volkano --version` when the user asks for
    the applet version or needs grounded proof for a version-gated command (e.g.
    applet 1.4+ or 1.5+) rather than inferring compatibility from command success.
 5. Inspect card contents with `execute_action(action="discover", params={...})`
@@ -89,7 +91,7 @@ first, then `result` or `error`.
 
 Note: the smart-card UIDs listed here are the keys registered on the card, not
 the SoC UID of a locked target. Read the target's SoC UID via the Secure Keys
-Registry "Connect" button or headless with `gta.exe -t s32dbg:<ip>` (UID0/UID1),
+Registry "Connect" button or headless with `gta -t s32dbg:<ip>` (UID0/UID1),
 then confirm a matching key is registered before a secure-debug unlock.
 
 Preferred summary shape: **Server status** / **Volkano installation** /

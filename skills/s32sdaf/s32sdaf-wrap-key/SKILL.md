@@ -1,20 +1,22 @@
 ---
 name: s32sdaf-wrap-key
-description: Wrap a plain device key using the smart-card public wrapping key for S32SDAF / Volkano workflows. This workflow uses volkano_utils.exe -cmd wrap_key to produce wrapped material suitable for later registration. Resolves whether the user already has a valid public wrapping key or must export it first, validates input format, and produces wrapped key material suitable for later registration.
+description: Wrap a plain device key using the smart-card public wrapping key for S32SDAF / Volkano workflows. This workflow uses volkano_utils -cmd wrap_key to produce wrapped material suitable for later registration. Resolves whether the user already has a valid public wrapping key or must export it first, validates input format, and produces wrapped key material suitable for later registration.
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-export-wrapkey, s32sdaf-wrap-and-register, s32sdaf-register-key]'
   tags: '[s32sdaf, volkano, smartcard, wrapping, key-management, public-key, security]'
 ---
 
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
+
 # Wrap a Plain Key for Later Registration
 
 Wrap a plain key using the smart-card public wrapping key so the result can
 later be registered on the card. The grounded command path for this operation
-is `volkano_utils.exe -cmd wrap_key`, not `volkano.exe`. This is a preparatory
+is `volkano_utils -cmd wrap_key`, not `volkano`. This is a preparatory
 workflow for users who want wrapped output now and will register it later.
 
 Critical rule: **ADKP is the only key type that can be registered in plain
@@ -41,7 +43,7 @@ appears wrapped, route to `s32sdaf-register-key`.
 | Tool | `status` | confirm server reachable when readiness uncertain |
 | Tool | `execute_action(action="find_installation")` | resolve Volkano install path when needed |
 | Tool | `execute_action(action="export_wrapkey", params={...})` | export the public wrapping key if the user has none |
-| Tool | `execute_action(action="wrap_key", params={...})` | wrap the plain key (backed by `volkano_utils.exe -cmd wrap_key`) |
+| Tool | `execute_action(action="wrap_key", params={...})` | wrap the plain key (backed by `volkano_utils -cmd wrap_key`) |
 
 Inputs: `plain_key` (hex), optional `public_key` (hex), optional
 `volkano_folder`.
@@ -70,9 +72,9 @@ Inputs: `plain_key` (hex), optional `public_key` (hex), optional
 4. Obtain the public wrapping key via `execute_action(action="export_wrapkey", params={...})` when
    it is not already available and trusted.
 5. Wrap via `execute_action(action="wrap_key", params={...})`. The underlying command is
-   `volkano_utils.exe -cmd wrap_key`; do not describe it as a `volkano.exe`
+   `volkano_utils -cmd wrap_key`; do not describe it as a `volkano`
    operation. If the wrapper errors in a way that suggests bad command
-   construction, diagnose the wrapper or provide the exact `volkano_utils.exe`
+   construction, diagnose the wrapper or provide the exact `volkano_utils`
    command shape rather than switching executables.
 6. Return the wrapped output and route onward: registration -> route based on goal below.
 
@@ -100,8 +102,8 @@ sensitive; do not echo unnecessarily.
   `s32sdaf-discovery-and-status`.
 - Wrap failure: report the plain/public key may be invalid; recommend
   re-exporting the public wrapping key. If the error indicates missing/malformed
-  command dispatch, note the expected `volkano_utils.exe -cmd wrap_key` path and
-  treat it as a wrapper/backend problem, not a reason to switch to `volkano.exe`.
+  command dispatch, note the expected `volkano_utils -cmd wrap_key` path and
+  treat it as a wrapper/backend problem, not a reason to switch to `volkano`.
 - User wants immediate registration: switch to `s32sdaf-wrap-and-register`.
 
 ## Validation loop

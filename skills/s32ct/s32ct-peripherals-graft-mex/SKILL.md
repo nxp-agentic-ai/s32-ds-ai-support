@@ -17,7 +17,7 @@ description: >
   `s32ct-peripherals-author-mex` when it does not. File types: `.mex`,
   RTD example `.mex`, `.component`.
 license: LA_OPT_Online Code Hosting NXP_Software_License
-allowed-tools: Read, Write, Edit, Grep, Glob, Bash(python:*), Bash(cmd:*), Bash(sh:*)
+allowed-tools: Read, Write, Edit, Grep, Glob, Bash
 metadata:
   author: NXP
   version: "1.0.0"

@@ -4,7 +4,7 @@ description: Enable secure debugging in an S32DS debug configuration to debug a 
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32ds-setup-debug-config, s32ds-build-and-debug, s32sdaf-discovery-and-status, s32sdaf-register-key, s32sdaf-kb-entrypoint, s32sdaf-unified-get-response]'
   tags: '[s32sdaf, secure-debug, s32ds, debug-configuration, challenge-response, password, unlock, security]'
@@ -42,7 +42,7 @@ Do not use for unsecured devices (enabling secure debugging has no effect).
 | Tool | `status` | verify SDAF/Volkano + smart card readiness |
 | Tool | `execute_action(action="discover", params={...})` | list registered UIDs/keys; confirm this SoC's UID is registered |
 | Tool | `execute_action(action="register_key", params={"key_type":"ADKP", ...})` | register this SoC's UID + ADKP on the card (CR prerequisite) |
-| CLI  | `gta.exe -t s32dbg:<probe>` | read the SoC UID and security status from the target |
+| CLI  | `gta -t s32dbg:<probe>` | read the SoC UID and security status from the target |
 | File edit | edit the `.launch` file | set secure-debugging attributes directly (primary path) |
 | Reference | `.launch` attrs, UID read, PWD/CR, errors | `references/launch-file-editing.md` |
 
@@ -60,7 +60,7 @@ Is the target actually secured?
     ├─ Password -> useSecureDebugging=true, secureDebuggingType=PWD, enter password.
     └─ Challenge & Response ->
         Is this SoC's UID + ADKP already registered on the smart card?
-        ├─ NO  -> read UID from target (gta.exe -t s32dbg:<probe>),
+        ├─ NO  -> read UID from target (gta -t s32dbg:<probe>),
         │         then register UID + ADKP
         │         (execute_action(action="register_key", params={"key_type":"ADKP", ...})).
         │         Without this the unlock CANNOT succeed (Error 102/601).
@@ -102,14 +102,15 @@ Is the target actually secured?
       If this SoC's UID already shows `ADKP`, skip to step 5.
    c. **Read the SoC UID** with GTA - no debug session may be running (GTA starts
       its own server and collides with an active session; `terminateDebug`
-      first): `gta.exe -t s32dbg:<probe>` from
+      first): `gta -t s32dbg:<probe>` from
       `<S32DS>/tools/S32Debugger/Debugger/Server/gta/`. `<probe>` is the probe IP
       (Ethernet) or USB string - **not** `127.0.0.1` (that loopback is the GTA
       server). `SoC Error 301`/`CC driver failure`/`327` mean the probe/target is
       unreachable, off, or the address is wrong - fix the connection first. If
       GTA still hangs/collides after `terminateDebug` (a stale server process),
-      confirm no `gta.exe` remains before retrying - on Windows:
-      `taskkill /F /IM gta.exe`.
+      confirm no `gta` process remains before retrying - on Windows:
+      `taskkill /F /IM gta.exe`; on Linux: `pkill -f gta`.
+
    d. **Register:** `execute_action(action="register_key", params={"key_type":"ADKP",
       "uid":"<uid>", "key":"<ADKP hex>", "password":"<card password>"})` (see
       UID/ADKP length rules in `references/launch-file-editing.md`).

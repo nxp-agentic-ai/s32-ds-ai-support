@@ -25,7 +25,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Iterable, List, Optional, Tuple
@@ -35,6 +37,17 @@ from nxp.mcp.s32sdaf.metadata.server import MCP_SERVER_NAME
 _logger = logging.getLogger(MCP_SERVER_NAME)
 
 HEX_RE = re.compile(r"^[0-9A-Fa-f]+$")
+
+# ---------------------------------------------------------------------------
+# Platform-aware executable names
+# ---------------------------------------------------------------------------
+# On Windows the Volkano binaries carry a ".exe" suffix; on Linux (and other
+# POSIX systems) they do not. Deriving the names from os.name keeps every
+# discovery / invocation path portable without duplicating platform checks.
+EXE_SUFFIX = ".exe" if os.name == "nt" else ""
+VOLKANO_BIN = f"volkano{EXE_SUFFIX}"
+VOLKANO_UTILS_BIN = f"volkano_utils{EXE_SUFFIX}"
+
 
 GET_RESPONSE_KEY_TYPES = {
     "ADKP",
@@ -99,8 +112,35 @@ _GET_RESPONSE_INSTANCE_NAME_PATTERN = re.compile(r"^(.+)_(\d+)$")
 # Volkano installation discovery
 # ---------------------------------------------------------------------------
 
-_NXP_ROOT = Path("C:/NXP")
+# Candidate NXP installation roots, chosen per platform. On Windows the tools
+# install under C:/NXP. On Linux (and other POSIX systems) they typically live
+# under ~/NXP, /opt/nxp or /opt/NXP. An explicit NXP_INSTALL_ROOT environment
+# variable, when set, always takes precedence (and is used on any platform).
+def _default_nxp_roots() -> List[Path]:
+    env_root = os.environ.get("NXP_INSTALL_ROOT")
+    roots: List[Path] = []
+    if env_root:
+        roots.append(Path(env_root))
+    if os.name == "nt":
+        roots.append(Path("C:/NXP"))
+    else:
+        roots.append(Path.home() / "NXP")
+        roots.append(Path("/opt/nxp"))
+        roots.append(Path("/opt/NXP"))
+    # De-duplicate while preserving order.
+    seen: set[str] = set()
+    unique: List[Path] = []
+    for r in roots:
+        key = str(r)
+        if key not in seen:
+            seen.add(key)
+            unique.append(r)
+    return unique
+
+
+_NXP_ROOTS = _default_nxp_roots()
 _INSTALL_GLOBS = ["SDAF*", "S32SDAF*", "S32DS*", "S32DBG*"]
+
 
 # Tie-break priority for the recommended installation when two installs share
 # the same (highest) Volkano binary version. Lower rank wins; anything matching
@@ -117,9 +157,9 @@ _INSTALL_ROOT_RANK = {"SDAF": 0, "S32SDAF": 1, "S32DS": 2, "S32DBG": 3}
 def install_root_priority(install_root: str) -> int:
     """Return the tie-break rank for an install root path (lower wins).
 
-    Preference order is C:/NXP/SDAF* > C:/NXP/S32SDAF* > C:/NXP/S32DS* >
-    C:/NXP/S32DBG*. Any install root not matching one of these prefixes ranks
-    last.
+    Preference order is SDAF* > S32SDAF* > S32DS* > S32DBG* (under any
+    supported NXP root). Any install root not matching one of these prefixes
+    ranks last.
     """
 
     name = Path(install_root).name.upper()
@@ -168,9 +208,9 @@ _VOLKANO_VERSION_LINE_RE = re.compile(r"^\s*Version:\s*(\d+(?:\.\d+)+)", re.MULT
 
 
 def query_volkano_binary_version(exe: Path) -> Optional[str]:
-    """Return the real Volkano binary version by running ``volkano.exe -v``.
+    """Return the real Volkano binary version by running ``volkano -v``.
 
-    The version reported by ``volkano.exe`` (e.g. "1.4.0") is the tool/DLL
+    The version reported by the Volkano binary (e.g. "1.4.0") is the tool/DLL
     version and is independent of the S32DS install-folder version (e.g.
     "3.6.10"). Returns None if the binary cannot be executed or its output does
     not contain a recognizable ``Version:`` line.
@@ -196,55 +236,88 @@ def query_volkano_binary_version(exe: Path) -> Optional[str]:
 
 
 def find_volkano_installations() -> List[dict]:
-    """Search under C:/NXP/S32DS*, C:/NXP/S32SDAF*, C:/NXP/SDAF*, and C:/NXP/S32DBG* for every volkano.exe.
+    """Search the platform NXP roots for every Volkano binary.
 
+    On Windows this searches under C:/NXP/{SDAF*,S32SDAF*,S32DS*,S32DBG*};
+    on Linux under ~/NXP, /opt/nxp and /opt/NXP (and NXP_INSTALL_ROOT on any
+    platform). The binary name is resolved per-OS via VOLKANO_BIN.
 
     Returns a list of dicts, sorted by descending version (newest first).
 
     The reported ``version_label`` is the real Volkano binary version obtained
-    by running ``volkano.exe -v``. The install-folder version (e.g. "3.6.10")
+    by running ``volkano -v``. The install-folder version (e.g. "3.6.10")
     is retained separately as ``install_version_label`` and is only used as a
     sort key / fallback, since it reflects the S32DS install rather than the
     Volkano tool itself.
     """
     results: List[dict] = []
+    seen_folders: set[str] = set()
 
-    if not _NXP_ROOT.exists():
-        _logger.warning("NXP root folder not found: %s", _NXP_ROOT)
-        return results
+    existing_roots = [r for r in _NXP_ROOTS if r.exists()]
+    if not existing_roots:
+        _logger.warning(
+            "No NXP root folder found. Searched: %s",
+            ", ".join(str(r) for r in _NXP_ROOTS),
+        )
+    for nxp_root in existing_roots:
+        for glob in _INSTALL_GLOBS:
+            for install_root in sorted(nxp_root.glob(glob)):
+                if not install_root.is_dir():
+                    continue
+                for exe in install_root.rglob(VOLKANO_BIN):
+                    folder = exe.parent
+                    folder_key = str(folder)
+                    if folder_key in seen_folders:
+                        continue
+                    seen_folders.add(folder_key)
+                    ver_tuple = extract_version_tuple(install_root.name)
+                    install_ver_label = (
+                        ".".join(str(n) for n in ver_tuple) if ver_tuple else "unknown"
+                    )
+                    binary_ver = query_volkano_binary_version(exe)
+                    ver_label = binary_ver if binary_ver else install_ver_label
+                    # Prefer the real Volkano binary version (e.g. 1.4.0) for
+                    # ranking; fall back to the install-folder version only when
+                    # the binary could not be queried.
+                    binary_ver_tuple = parse_version_tuple(binary_ver)
+                    sort_version = binary_ver_tuple if binary_ver_tuple else ver_tuple
+                    results.append(
+                        {
+                            "volkano_folder": str(folder),
+                            "install_root": str(install_root),
+                            "version_tuple": ver_tuple,
+                            "version_label": ver_label,
+                            "install_version_label": install_ver_label,
+                            "binary_version": binary_ver,
+                            "_sort_version": sort_version,
+                        }
+                    )
 
-    for glob in _INSTALL_GLOBS:
-        for install_root in sorted(_NXP_ROOT.glob(glob)):
-            if not install_root.is_dir():
-                continue
-            for exe in install_root.rglob("volkano.exe"):
-                folder = exe.parent
-                ver_tuple = extract_version_tuple(install_root.name)
-                install_ver_label = (
-                    ".".join(str(n) for n in ver_tuple) if ver_tuple else "unknown"
-                )
-                binary_ver = query_volkano_binary_version(exe)
-                ver_label = binary_ver if binary_ver else install_ver_label
-                # Prefer the real Volkano binary version (e.g. 1.4.0) for
-                # ranking; fall back to the install-folder version only when
-                # the binary could not be queried.
-                binary_ver_tuple = parse_version_tuple(binary_ver)
-                sort_version = binary_ver_tuple if binary_ver_tuple else ver_tuple
-                results.append(
-                    {
-                        "volkano_folder": str(folder),
-                        "install_root": str(install_root),
-                        "version_tuple": ver_tuple,
-                        "version_label": ver_label,
-                        "install_version_label": install_ver_label,
-                        "binary_version": binary_ver,
-                        "_sort_version": sort_version,
-                    }
-                )
+    # Fallback: a Volkano binary reachable on PATH (common on Linux where the
+    # tool may be installed to a custom prefix and exposed via PATH).
+    if not results:
+        on_path = shutil.which(VOLKANO_BIN)
+        if on_path:
+            exe = Path(on_path)
+            folder = exe.parent
+            binary_ver = query_volkano_binary_version(exe)
+            binary_ver_tuple = parse_version_tuple(binary_ver)
+            results.append(
+                {
+                    "volkano_folder": str(folder),
+                    "install_root": str(folder),
+                    "version_tuple": binary_ver_tuple,
+                    "version_label": binary_ver or "unknown",
+                    "install_version_label": "unknown",
+                    "binary_version": binary_ver,
+                    "_sort_version": binary_ver_tuple,
+                }
+            )
+
 
     # Recommended selection: highest Volkano binary version wins. When several
     # installs share the same highest version, fall back to the install-path
-    # priority order C:/NXP/SDAF* > C:/NXP/S32DS* > C:/NXP/S32DBG*.
+    # priority order SDAF* > S32SDAF* > S32DS* > S32DBG*.
     # reverse=True sorts the highest version first. For the path-priority
     # tie-break, lower rank should win, so negate it: with reverse=True the
     # largest (least-negative) rank -- i.e. the highest-priority path -- comes
@@ -273,11 +346,13 @@ def resolve_volkano_folder(volkano_folder: Optional[str], config_path: str = "")
 
     candidates = find_volkano_installations()
     if not candidates:
+        searched = ", ".join(str(r) for r in _NXP_ROOTS)
         raise RuntimeError(
-            "volkano.exe was not found under C:/NXP/S32DS*, C:/NXP/S32SDAF*, C:/NXP/SDAF*, or C:/NXP/S32DBG*. "
-
-            "Install SDAF or provide 'volkano_folder' location explicitly."
+            f"{VOLKANO_BIN} was not found under any known NXP root ({searched}) "
+            f"in SDAF*/S32SDAF*/S32DS*/S32DBG* folders, nor on PATH. "
+            "Install SDAF, set NXP_INSTALL_ROOT, or provide 'volkano_folder' location explicitly."
         )
+
 
     best = candidates[0]
     _logger.info(
@@ -294,7 +369,7 @@ def resolve_volkano_folder(volkano_folder: Optional[str], config_path: str = "")
 
 # Flags whose *following* value carries secret material and must never appear
 # in logs or in the ``command`` field echoed back to the client. Includes
-# -input_key / -new_pwd used by volkano_utils.exe (wrap_key / password change),
+# -input_key / -new_pwd used by volkano_utils (wrap_key / password change),
 # which the original list omitted.
 _SENSITIVE_FLAGS: frozenset[str] = frozenset(
     {"-pw", "--password", "-key", "-keybin", "-input_key", "-new_pwd"}
@@ -331,12 +406,13 @@ def validate_volkano_installation(folder: str) -> None:
     except (OSError, ValueError) as exc:
         raise FileNotFoundError(f"Invalid installation path '{folder}': {exc}") from exc
 
-    exe = resolved / "volkano.exe"
+    exe = resolved / VOLKANO_BIN
     if not exe.is_file():
         raise FileNotFoundError(
-            f"volkano.exe not found at {exe}. "
+            f"{VOLKANO_BIN} not found at {exe}. "
             "Check that 'volkano_folder' points to the correct installation directory."
         )
+
 
 
 
@@ -473,7 +549,7 @@ def applet_warning(normalized_key_type: Optional[str]) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 class VolkanoClient:
-    """Thin async wrapper around volkano.exe / volkano_utils.exe."""
+    """Thin async wrapper around the volkano / volkano_utils binaries."""
 
     def __init__(self, base_folder: str) -> None:
         self.base_folder = Path(base_folder)
@@ -541,16 +617,18 @@ class VolkanoClient:
 
     async def run_volkano(self, args: list[str], password: Optional[str] = None) -> dict:
 
-        exe = self.base_folder / "volkano.exe"
+        exe = self.base_folder / VOLKANO_BIN
         full_args: list[str] = []
+
         if password:
             full_args += ["-pw", password]
         full_args += args
         return await self._exec(exe, full_args)
 
     async def run_volkano_utils(self, args: list[str]) -> dict:
-        exe = self.base_folder / "volkano_utils.exe"
+        exe = self.base_folder / VOLKANO_UTILS_BIN
         return await self._exec(exe, args)
+
 
     async def wrap_key(self, plain_key: str, public_key: str) -> dict:
         return await self.run_volkano_utils(

@@ -121,7 +121,8 @@ def _ensure_config_seed(path: Path) -> None:
     _atomic_write_json(path, {"mcpServers": {}})
 
 
-# fastmcp exposes a public locator ONLY for Claude Desktop. For every other
+# fastmcp exposes a public locator ONLY for Claude Desktop (classic installs;
+# we add detection of the Windows packaged layouts on top of it). For every other
 
 # config-file agent we provide a minimal well-known locator. Each returns the
 # config-file Path, or None if the agent does not appear to be installed (its
@@ -135,12 +136,84 @@ def _user_app_config_root() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 
 
+CLAUDE_CONFIG_FILENAME = "claude_desktop_config.json"
+
+
+def _mtime(p: Path) -> float:
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _scan_claude_packages(root: Path, sub: tuple[str, ...]) -> list[Path]:
+    """Existing <root>/Claude_*/<sub...> dirs, most recently modified first."""
+    found: list[Path] = []
+    try:
+        for pkg in root.iterdir():
+            if not pkg.is_dir() or not pkg.name.lower().startswith("claude_"):
+                continue
+            cand = pkg.joinpath(*sub)
+            if cand.is_dir():
+                found.append(cand)
+    except OSError:
+        return []
+    return sorted(found, key=_mtime, reverse=True)
+
+
+def _claude_packaged_config_dirs() -> list[Path]:
+    """Claude Desktop config dirs of Windows packaged installs.
+
+    Two layouts are checked, in this order:
+      1. Current packaged builds:
+         %LOCALAPPDATA%\\Claude-Data\\Claude_<id>
+      2. Older packaged (MSIX) builds, whose Roaming AppData is virtualised:
+         %LOCALAPPDATA%\\Packages\\Claude_<id>\\LocalCache\\Roaming\\Claude
+    Within each layout candidates are ordered most recently modified first.
+    Returns an empty list on non-Windows platforms or when nothing is found.
+    """
+    if sys.platform != "win32":
+        return []
+    local_env = os.environ.get("LOCALAPPDATA")
+    if not local_env:
+        return []
+    local = Path(local_env)
+    return _scan_claude_packages(local / "Claude-Data", ()) + _scan_claude_packages(
+        local / "Packages", ("LocalCache", "Roaming", "Claude")
+    )
+
+
+def _claude_config_dir_candidates() -> list[Path]:
+    """All existing Claude Desktop config dirs, in priority order."""
+    candidates = list(_claude_packaged_config_dirs())
+    classic = get_claude_config_path()  # %APPDATA%\Claude on Windows
+    if classic is not None and classic not in candidates:
+        candidates.append(classic)
+    return candidates
+
+
+def _claude_desktop_config_dir() -> Path | None:
+    """Resolve the Claude Desktop config directory.
+
+    Candidate order: current packaged build, older packaged build, then the
+    classic install (fastmcp locator). A candidate that already holds
+    claude_desktop_config.json wins, since that is the file Claude actually
+    reads; otherwise the first existing candidate is used; else None
+    (not installed).
+    """
+    candidates = _claude_config_dir_candidates()
+    for cand in candidates:
+        if (cand / CLAUDE_CONFIG_FILENAME).is_file():
+            return cand
+    return candidates[0] if candidates else None
+
+
 def _claude_desktop_config() -> Path | None:
-    """Claude Desktop config file, via fastmcp's own directory locator."""
-    config_dir = get_claude_config_path()
+    """Claude Desktop config file (packaged or classic install)."""
+    config_dir = _claude_desktop_config_dir()
     if config_dir is None:
         return None
-    return config_dir / "claude_desktop_config.json"
+    return config_dir / CLAUDE_CONFIG_FILENAME
 
 
 def _vero_settings() -> Path | None:

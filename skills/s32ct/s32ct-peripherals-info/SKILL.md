@@ -17,7 +17,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32ct
   tags: '[s32ct, peripherals, knowledge, discovery, read-only, configuration]'
 ---
@@ -54,6 +54,21 @@ Do **not** use this skill for:
 - Generating driver code - use `s32ct-generate-code` (=
   `nxp_s32ct_execute_action(action_name="s32ct.generate_code", params={...})`).
 - Anything write-side or target-mutating.
+
+## Prefer the live session when one is running
+
+This skill reads the `.mex` **file on disk**, so it reports what was last saved.
+If the user has the configuration open in a running S32CT instance, that file
+may be stale, and computed values (resolved frequencies, the current Problems
+view, legal values for a setting) are only available from the live model.
+
+Check `jsonrpc_available` on a `nxp_s32ct_search_actions` response:
+- `true` -> prefer the live read-only methods (`periph.listAllComponents`, `periph.listChildren`, `periph.listFunctionalGroups`, `periph.getSetting`, `periph.listProblems`); see
+  `s32ct-live-session`.
+- `false` -> no instance answered; continue with this skill.
+
+Use this skill deliberately when the question really is about the file on disk
+(for example auditing a committed `.mex`), not about the open session.
 
 ## Available Capabilities
 
@@ -223,3 +238,5 @@ pinouts differ.
     dispatcher.
   - `s32ct-distributions` - `desktop` vs `integrated_s32ds` install
     layout and where the MCP auto-discovers each.
+- `s32ct-live-session` - drive a running S32CT instance over live JSON-RPC
+  instead of the headless launcher.

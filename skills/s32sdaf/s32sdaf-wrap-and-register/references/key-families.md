@@ -1,3 +1,5 @@
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 # Wrap-and-register key-family requirements
 
 Per-family requirements, validation rules, and error handling for the
@@ -62,8 +64,8 @@ Notes:
 - **Wrap failure** - plain key or public key may be invalid; verify hex,
   re-export the public wrapping key if needed. If the failure looks like a
   missing command or bad invocation, note wrapping must use
-  `volkano_utils.exe -cmd wrap_key` and classify it as a wrapper/backend defect
-  (do not switch to `volkano.exe`).
+  `volkano_utils -cmd wrap_key` and classify it as a wrapper/backend defect
+  (do not switch to `volkano`).
 - **Wrapped-key validation failure** - if the result is not 512 hex chars, stop
   before registration.
 - **Registration failure** - report the exact tool failure; likely causes are

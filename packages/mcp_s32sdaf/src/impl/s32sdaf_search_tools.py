@@ -116,6 +116,7 @@ def register_s32sdaf_search_tools(server, config) -> None:
             component_logger=logger,
             result_normalizer=normalize_s32sdaf_execution_result,
             session_manager=session_manager,
+            server_name=MCP_SERVER_NAME,
         )
         return exec_outcome.to_response()
 

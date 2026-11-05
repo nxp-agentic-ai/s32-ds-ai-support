@@ -1,21 +1,23 @@
 ---
 name: s32sdaf-generate-debug-card
-description: Generate an HSE2-oriented debug card workflow artifact for S32SDAF using volkano_utils.exe and compute its authentication tag with volkano.exe using an ADK2 key. Guides the agent through debug-card input preparation, smart-card prerequisites, applet-version checks, signature encoding choices, and the distinction between generating the debug-card BLOB and signing/authenticating it.
+description: Generate an HSE2-oriented debug card workflow artifact for S32SDAF using volkano_utils and compute its authentication tag with volkano using an ADK2 key. Guides the agent through debug-card input preparation, smart-card prerequisites, applet-version checks, signature encoding choices, and the distinction between generating the debug-card BLOB and signing/authenticating it.
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-discovery-and-status, s32sdaf-register-key, s32sdaf-hse2-authentication, s32sdaf-kb-entrypoint]'
   tags: '[s32sdaf, volkano, volkano-utils, hse2, debug-card, dcat, adk2, oid, security]'
 ---
 
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
+
 # Generate and Authenticate a Debug Card
 
 Guide the user through the two-stage S32SDAF debug-card workflow for
 HSE2-oriented secure debug: (1) generate the debug card BLOB with
-`volkano_utils.exe generate_debug_card`, and (2) compute the debug card
-authentication tag (DCAT) with `volkano.exe get_dcat` using an `ADK2` key.
+`volkano_utils generate_debug_card`, and (2) compute the debug card
+authentication tag (DCAT) with `volkano get_dcat` using an `ADK2` key.
 Generating the debug-card file does not itself authenticate or sign it - keep
 the two stages clearly separated.
 
@@ -33,8 +35,8 @@ fields, or assuming UID/OID/ADK2/applet exist without checking.
 
 | Type | Name | Invocation |
 |------|------|------------|
-| Command | `volkano_utils.exe generate_debug_card` | generate the debug card BLOB from input JSON/JSONC |
-| Command | `volkano.exe get_dcat` | compute the DCAT using ADK2 |
+| Command | `volkano_utils generate_debug_card` | generate the debug card BLOB from input JSON/JSONC |
+| Command | `volkano get_dcat` | compute the DCAT using ADK2 |
 | Tool | `status` | verify MCP/server configuration |
 | Tool | `execute_action(action="find_installation")` | locate Volkano install |
 | Tool | `execute_action(action="discover", params={...})` | inspect whether the UID is present |
@@ -44,8 +46,8 @@ skill still provides the grounded documented workflow and prerequisites.
 
 ## Grounded command reference
 
-- BLOB: `volkano_utils.exe generate_debug_card -input <input json file>`
-- DCAT: `volkano.exe get_dcat -uid <UID> -oid <OID> -key [key name]
+- BLOB: `volkano_utils generate_debug_card -input <input json file>`
+- DCAT: `volkano get_dcat -uid <UID> -oid <OID> -key [key name]
   -debug_card <input binary file> -encoding <RAW|ASN.1>` with optional
   `--append_signature` (appends signature to the debug-card file).
 
@@ -60,9 +62,9 @@ the downstream consumer expects).
 3. For DCAT, confirm 16-byte UID, 16-byte OID, a registered ADK2 key for that
    UID/OID, and applet 1.5+.
 4. Generate BLOB:
-   `volkano_utils.exe generate_debug_card -input <file>`.
+   `volkano_utils generate_debug_card -input <file>`.
 5. Compute DCAT:
-   `volkano.exe get_dcat -uid ... -oid ... -key ... -debug_card ... -encoding RAW|ASN.1`.
+   `volkano get_dcat -uid ... -oid ... -key ... -debug_card ... -encoding RAW|ASN.1`.
 6. Present the BLOB path, the tag/signature, encoding, and append state.
 
 ## Workflow
@@ -75,10 +77,10 @@ the downstream consumer expects).
 3. **Validate DCAT prerequisites.** 16-byte UID, 16-byte OID, a registered ADK2
    key for that UID/OID, applet 1.5+. If any are missing or unknown, stop and
    resolve first (redirect to `s32sdaf-register-key` when ADK2 is unprovisioned).
-4. **Generate the BLOB.** Run `volkano_utils.exe generate_debug_card -input
+4. **Generate the BLOB.** Run `volkano_utils generate_debug_card -input
    <file>`. The input file must be fully completed; do not invent missing
    values. If the file is partial, ask the user to complete it first.
-5. **Compute the DCAT.** Run `volkano.exe get_dcat` with `-uid`, `-oid`,
+5. **Compute the DCAT.** Run `volkano get_dcat` with `-uid`, `-oid`,
    `-key`, `-debug_card`, `-encoding`, and optional `--append_signature`.
 6. **Present the result.** Debug-card file path, authentication tag/signature,
    encoding used, whether the signature was appended, and any downstream

@@ -202,8 +202,23 @@ def register_info_resource(server, config) -> None:
                 ),
             },
             "timeout_s": ctx.timeout_s,
+            "jsonrpc": {
+                "url": (
+                    "http://"
+                    + config.settings.jsonrpc_host
+                    + ":"
+                    + str(config.settings.jsonrpc_port)
+                    + "/jsonrpc"
+                ),
+                "note": (
+                    "Live JSON-RPC methods from a running S32CT instance are the "
+                    "recommended action surface; the headless-CLI s32ct.* actions "
+                    "are the fallback when this endpoint is not reachable."
+                ),
+            },
         }
         return json.dumps(payload, indent=2)
+
 
     # -- file://files/tools.ini -------------------------------------------
     # Real filesystem file; spec-recommended scheme for filesystem resources.

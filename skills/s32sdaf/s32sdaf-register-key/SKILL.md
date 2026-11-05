@@ -4,11 +4,13 @@ description: Register a device UID and associated smart-card key for S32SDAF / V
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-wrap-and-register, s32sdaf-auth-device, s32sdaf-hse2-authentication, s32sdaf-generate-debug-card, s32sdaf-discovery-and-status]'
   tags: '[s32sdaf, volkano, smartcard, key-management, security, registration, adkp, odak, adk1, adk2, kuid, kuid_rf, kuid_pre_fa]'
 ---
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 
 # Register a Key on the Smart Card
 
@@ -65,7 +67,7 @@ adk2_key_type, applet 1.4+/1.5+) live in `references/key-families.md`.
 1. **Confirm readiness.** Use `status`; confirm what is registered
    with `execute_action(action="discover", params={...})`. For explicit applet-version proof
    (1.4+/1.5+), route through `s32sdaf-discovery-and-status` and use
-   `volkano.exe --version` rather than inferring from command success.
+   `volkano --version` rather than inferring from command success.
 2. **Validate inputs locally.** UID hex (16/32); wrapped keys 512 hex; OID valid
    hex/32 chars when required; ODAK/ADK1/ADK2 need a 32-hex UID; ADK1/ADK2
    key_index 0..15; ADK2 key type AES/ECC. Reject invalid formatting before any

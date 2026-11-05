@@ -85,6 +85,7 @@ CONFIGURE_CLI_ACTION = ActionExecutable(
                 P.APPLY_USE_CASE,
                 P.SET_VALUES,
                 P.GET_VALUES,
+                P.ON_OPEN_CONFIG,
                 # Every subsystem-specific group, deduplicated.
                 *_IMPORT_C_PARAMS,
                 *_PERIPHERALS_PARAMS,

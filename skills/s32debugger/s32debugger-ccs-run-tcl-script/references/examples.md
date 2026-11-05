@@ -4,11 +4,28 @@
 
 - telnet `who` output lists a `ccs` process -> another CCS client owns the
   probe; it is busy; stop (no `ccs` process in the output means it is ready)
+- connecting over USB -> the bare `config cc s32dbg` selects the single attached
+  probe (default), and `config cc s32dbg:<probe-mac>` picks one of several USB
+  probes; either way the telnet `who` occupancy/reachability triage is skipped
+  (it applies only to IP/Ethernet probes)
+
 - `config cc` succeeds, later chain fails -> lower connectivity may be fine,
   deeper chain/init logic is failing
 - generic `s32cc dap` discovery succeeds -> generic target visibility is proven
+- generic `s32cc dap` chain builds but `display ccs::get_target_info` returns a
+  "Bus error" -> generic-chain DAP-variant mismatch; `delete all`, restart
+  Level 2 and retry with `{s32cc dapv6}` before suspecting the probe or target
+- `config cc` returns "Maximum number of Command Converters reached"
+  (`config fail`) -> a previous chain/connection was not cleared; issue
+  `delete all` and rebuild from `config cc` (common in the dapv6 retry and in
+  interactive sessions)
+
 - family-specific chain succeeds and readable status works -> attach sanity is
   proven above generic discovery
+- family chain fails with "Bus error" / "Initialization sequence is not found"
+  -> wrong DAP variant (`dap` vs `dapv6`), an ungrounded chain token (e.g.
+  `s32n5` does not exist; S32N uses `s32n7` / `s32nz`), or a missing `delete all`
+  before the rebuild
 - visible CCS opens but no log/result file appears -> UI launch alone is proven
 - `ccs::get_target_info` captured via `set x [ccs::get_target_info]` -> this
   proves the command returns a Tcl value
@@ -50,6 +67,20 @@ s32debugger_execute_action("control.run_ccs_tcl",
                            {"tcl_script_path": "<absolute path to family-status.tcl>"})
 ```
 
+If the family-status script rebuilds the chain within one CCS run (e.g. after a
+generic discovery phase in the same script), it must `delete all` before the new
+`config cc` + `ccs::config_chain {<family> <dap-variant>}`.
+
+### One-shot vs interactive
+
+`control.run_ccs_tcl` runs a whole self-contained script and exits. If the user
+wants to start CCS once and send several commands to the same live session (the
+GDB-equivalent flow), that is a different mechanism owned by
+`s32debugger-ccs-interactive-session` (`control.start_ccs` + `control.ccs_command`
++ `control.stop_ccs`). Do not emulate an interactive session by calling
+`control.run_ccs_tcl` repeatedly; each call is a fresh CCS process with no shared
+chain/connection state.
+
 ## Reporting cues
 
 - say which launch mode was used and why
@@ -68,6 +99,9 @@ s32debugger_execute_action("control.run_ccs_tcl",
 - claiming success because the UI opened
 - retrying CCS even though `who` already shows probe occupancy
 - treating `config cc` success as full-workflow success
+- rebuilding a chain in the same CCS run without `delete all` first, then
+  misreading the resulting "Maximum number of Command Converters reached" /
+  stale-chain failure as a probe or target fault
 - treating successful family core-status output as proof of load/run or bring-up
 - retrying GDB repeatedly after an ambiguous failure without comparing against a
   minimal CCS sanity result first

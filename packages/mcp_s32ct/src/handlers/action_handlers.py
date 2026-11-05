@@ -38,9 +38,13 @@ from typing import Any, Optional
 
 from nxp.mcp.shared.action import ActionExecutionError, errors
 
+from nxp.mcp.s32ct.client.rpc_client import RpcError
+from nxp.mcp.s32ct.handlers import live_configure, live_routing, live_validate
 from nxp.mcp.s32ct.metadata.server import MCP_SERVER_NAME
+from nxp.mcp.s32ct.session import SessionError
 from nxp.mcp.s32ct.tools.launcher import (
     S32CTContext,
+    _explicit_install_info,
     _resolve_platform_sdk_dir,
     cli_impl,
     discover_installs,
@@ -71,9 +75,18 @@ class S32CTSessionManager:
     root, distribution label and default timeout. Passing it through the shared
     dispatcher keeps handlers free of module-level globals and makes the
     resolved install trivially substitutable in tests.
+
+    ``session_registry`` is the optional port-keyed pool of headless
+    ``-serverMode`` sessions (:class:`S32CTSessionRegistry`). The
+    ``s32ct.server_*`` control handlers operate on it: a request naming a
+    ``port`` is routed to (or creates) the session for that port, so several
+    S32CT installations can be driven side by side. It is ``None`` only when the
+    session layer was not constructed, in which case those handlers return a
+    structured precondition error.
     """
 
     ctx: S32CTContext
+    session_registry: Any = None
 
     @property
     def default_timeout_s(self) -> int:
@@ -141,14 +154,38 @@ def _cli_kwargs(params: dict[str, Any]) -> dict[str, Any]:
     return {name: params[name] for name in _CLI_PARAM_NAMES if name in params}
 
 
+def _run_configure(
+    params: dict[str, Any],
+    session_manager: Optional[S32CTSessionManager],
+    tool: Optional[str],
+) -> Any:
+    """Shared body of every configure action.
+
+    Clocks set_values / get_values run on the live session when they can.
+    Otherwise the CLI runs, except that a non-GTM call whose only work is
+    values is refused (the CLI ignores them), and ignored values are flagged
+    on the CLI result.
+    """
+
+    ctx = _require_session(session_manager)
+    live = live_configure.try_live_values(params, tool, session_manager)
+    if live is not None:
+        return live
+    live_routing.record_execution_mode(live_routing.EXECUTION_MODE_CLI)
+    live_configure.reject_cli_values_only(params, tool)
+    kwargs = _cli_kwargs(params)
+    if tool is not None:
+        kwargs["tool_name"] = tool
+    return live_configure.mark_ignored_values(cli_impl(ctx, **kwargs), params, tool)
+
+
 async def configure_cli(
     params: dict[str, Any],
     session_manager: Optional[S32CTSessionManager] = None,
 ) -> Any:
     """Run the generic headless CLI across any of the 9 S32CT tools."""
 
-    ctx = _require_session(session_manager)
-    return cli_impl(ctx, **_cli_kwargs(params))
+    return _run_configure(params, session_manager, params.get("tool_name"))
 
 
 def _make_tool_scoped_cli_handler(tool_name: str):
@@ -164,10 +201,9 @@ def _make_tool_scoped_cli_handler(tool_name: str):
         params: dict[str, Any],
         session_manager: Optional[S32CTSessionManager] = None,
     ) -> Any:
-        ctx = _require_session(session_manager)
-        kwargs = _cli_kwargs(params)
-        kwargs.setdefault("tool_name", tool_name)
-        return cli_impl(ctx, **kwargs)
+        return _run_configure(
+            params, session_manager, params.get("tool_name") or tool_name
+        )
 
     handler.__name__ = f"configure_{tool_name.lower()}"
     handler.__doc__ = (
@@ -186,14 +222,79 @@ configure_quadspi = _make_tool_scoped_cli_handler("QuadSPI")
 configure_ffc = _make_tool_scoped_cli_handler("FFC")
 
 
+# Tools whose sources the live session can export, and the method for each.
+_LIVE_EXPORT_METHODS = {
+    "Pins": "pins.exportCode",
+    "Clocks": "clocks.exportCode",
+    "Peripherals": "periph.exportCode",
+}
+
+
+def _generate_code_live(session: Any, params: dict[str, Any]) -> Optional[str]:
+    """Try generate_code on the live session.
+
+    Returns the result text, or None when this call must run on the CLI
+    instead (unsupported option, missing .mex, or server mode unavailable).
+    """
+
+    tool = params.get("tool_name")
+    method = _LIVE_EXPORT_METHODS.get(tool)
+    # Only ExportSrc maps onto <tool>.exportCode. ExportAll / reports / MEX,
+    # an SDK override or another launcher keep using the CLI.
+    if (
+        method is None
+        or params.get("export_kind", "ExportAll") != "ExportSrc"
+        or params.get("sdk_version")
+        or params.get("s32ct_launcher")
+        or params.get("launcher_ini")
+    ):
+        return None
+    proj = Path(params["project_path"])
+    if not proj.exists() or proj.suffix.lower() != ".mex":
+        return None  # let the CLI path report the error in its usual words
+
+    out = Path(params["output_dir"])
+    # Recorded before the attempt so an error raised on this path (for example
+    # CONFIRMATION_REQUIRED) is reported as jsonrpc_live. A fallback below
+    # overwrites it with cli_headless.
+    live_routing.record_execution_mode(live_routing.EXECUTION_MODE_JSONRPC)
+    try:
+        live_routing.open_project(
+            session, str(proj), params.get("on_open_config", "ask")
+        )
+        # Created only once the project is open, so a call stopped for
+        # confirmation leaves nothing behind on disk.
+        out.mkdir(parents=True, exist_ok=True)
+        live_routing.call_live(session, method, path=str(out))
+    except live_routing.LiveUnavailable as exc:
+        logger.info("generate_code: server mode unavailable (%s); using the CLI.", exc)
+        return None
+    except RpcError as exc:
+        raise live_routing.map_rpc_error(exc) from exc
+    except (SessionError, ConnectionError, OSError) as exc:
+        logger.info("generate_code: session failed (%s); using the CLI.", exc)
+        return None
+    return f"Code generation succeeded for tool '{tool}' (ExportSrc -> {out})."
+
+
 async def generate_code(
     params: dict[str, Any],
     session_manager: Optional[S32CTSessionManager] = None,
 ) -> Any:
-    """Generate driver sources for one tool from an existing ``.mex``."""
+    """Generate driver sources for one tool from an existing ``.mex``.
+
+    Runs on the live JSON-RPC session when one is reachable and the request is
+    something the session can do; otherwise runs the CLI as before.
+    """
 
     ctx = _require_session(session_manager)
-    return generate_code_impl(
+    session = live_routing.reachable_session(session_manager)
+    if session is not None:
+        result = _generate_code_live(session, params)
+        if result is not None:
+            return result
+    live_routing.record_execution_mode(live_routing.EXECUTION_MODE_CLI)
+    result = generate_code_impl(
         ctx,
         project_path=params["project_path"],
         tool_name=params["tool_name"],
@@ -205,6 +306,54 @@ async def generate_code(
         launcher_ini=params.get("launcher_ini"),
         timeout_s=params.get("timeout_s"),
     )
+    _raise_if_cli_codegen_failed(result, params)
+    return result
+
+
+def _raise_if_cli_codegen_failed(result: Any, params: dict[str, Any]) -> None:
+    """Turn a failed CLI code generation into an error, as on the live path.
+
+    generate_code_impl reports failures as text. Returned as-is, that became
+    success=true with "Code generation failed" in the result, which an agent
+    can easily read as a success.
+    """
+
+    if not isinstance(result, str):
+        return
+    if result.startswith("Code generation timed out"):
+        raise ActionExecutionError(
+            errors.ACTION_TIMEOUT,
+            "ACTION_TIMEOUT",
+            error_details={
+                "message": result,
+                "source": live_routing.EXECUTION_MODE_CLI,
+                "tool_name": params.get("tool_name"),
+            },
+            error_type=str(errors.ErrorType.TIMEOUT_ERROR),
+            retryable=True,
+        )
+    if result.startswith("Code generation failed"):
+        exit_code = None
+        head = result.split("\n", 1)[0]
+        if "(exit code " in head:
+            try:
+                exit_code = int(head.rsplit("(exit code ", 1)[1].split(")")[0])
+            except ValueError:
+                exit_code = None
+        raise live_routing.execution_failed(
+            head,
+            source=live_routing.EXECUTION_MODE_CLI,
+            tool_name=params.get("tool_name"),
+            project_path=params.get("project_path"),
+            exit_code=exit_code,
+            launcher_output=result,
+            hint=(
+                "The launcher exited with an error. A common cause is a .mex "
+                "this installation cannot open (its MCU / SDK is missing): "
+                "check s32ct.env_installs, then run s32ct.validate on the "
+                "project to see the problems."
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -597,9 +746,18 @@ async def validate(
     params: dict[str, Any],
     session_manager: Optional[S32CTSessionManager] = None,
 ) -> Any:
-    """Validate a ``.mex`` against the S32CT Problems View."""
+    """Validate a ``.mex`` against the S32CT Problems View.
+
+    Clocks or Peripherals alone run on the live session when one is
+    reachable; everything else (Pins, the other tools, all tools at once,
+    diff_against) runs on the CLI.
+    """
 
     ctx = _require_session(session_manager)
+    live = live_validate.try_live_validate(params, session_manager)
+    if live is not None:
+        return live
+    live_routing.record_execution_mode(live_routing.EXECUTION_MODE_CLI)
     return validate_impl(
         ctx,
         project_path=params["project_path"],
@@ -721,4 +879,256 @@ async def env_installs(
     }
 
 
+# ---------------------------------------------------------------------------
+# server family - headless -serverMode session lifecycle
+# ---------------------------------------------------------------------------
+#
+# These operate on the port-keyed session registry carried on the session
+# manager. They are the explicit consent mechanism for the "ask" policy: the
+# MCP never launches S32CT on its own, so server_start is how a user opts in.
+#
+# Routing is always by port, because the port is what a JSON-RPC caller
+# addresses. Omit it to act on the configured default; name one to act on (or
+# create) a session dedicated to that port. That is what lets several S32CT
+# installations be driven at the same time.
 
+
+def _require_registry(session_manager: Optional[S32CTSessionManager]):
+    """Return the live-session registry, or raise a precondition error.
+
+    The registry is absent only when the live-session layer was never
+    constructed; surfacing that as PRECONDITION_FAILED tells the agent to fix
+    configuration rather than retry.
+    """
+
+    _require_session(session_manager)
+    assert session_manager is not None  # narrowed by _require_session
+    registry = session_manager.session_registry
+    if registry is None:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={
+                "message": (
+                    "The S32CT live-session layer is not available. Check "
+                    "s32ct.settings in the YAML, or use the headless-CLI "
+                    "s32ct.* actions instead."
+                ),
+            },
+        )
+    if not registry.enabled:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={
+                "message": (
+                    "server_mode is 'off': the live JSON-RPC surface is "
+                    "disabled. Set s32ct.settings.server_mode to "
+                    "'ask'/'managed'/'attach', or use the headless-CLI "
+                    "s32ct.* actions instead."
+                ),
+                "server_mode": str(registry.mode),
+            },
+        )
+    return registry
+
+
+def _resolve_install_override(installation_path: str):
+    """Resolve an ``installation_path`` to an install descriptor.
+
+    Uses the same logic as the startup selection
+    (:func:`_explicit_install_info`), so a desktop install root, an S32DS
+    install root, and an S32DS ``eclipse`` subfolder are all accepted. A path
+    that does not resolve raises a structured NOT_FOUND, because launching the
+    wrong binary is far worse than refusing a typo.
+    """
+
+    info = _explicit_install_info(Path(installation_path))
+    if info is None:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "NOT_FOUND",
+            error_details={
+                "message": (
+                    "installation_path does not point at a usable S32 "
+                    "Configuration Tools install. Expected a desktop install "
+                    "root (e.g. C:/NXP/S32ConfigTools.2026.R1.9), an S32DS "
+                    "install root (e.g. C:/NXP/S32DS.3.6.5), or an S32DS "
+                    "eclipse subfolder. Use s32ct.env_installs to list the "
+                    "installs discovered on this host."
+                ),
+                "installation_path": installation_path,
+            },
+        )
+    return info
+
+
+def _validate_preload_mex(preload_mex: str) -> Path:
+    """Validate a ``-Load`` target before it reaches the launcher.
+
+    An unreadable or non-``.mex`` path would otherwise only manifest as a
+    readiness timeout minutes later, so check it here and fail fast with an
+    actionable message - consistent with how every other file input in this
+    package is handled.
+    """
+
+    path = Path(preload_mex)
+    if not path.is_file() or path.suffix.lower() != ".mex":
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "NOT_FOUND",
+            error_details={
+                "message": (
+                    "preload_mex must be an existing .mex configuration file."
+                ),
+                "preload_mex": str(path),
+            },
+        )
+    return path
+
+
+async def server_start(
+    params: dict[str, Any],
+    session_manager: Optional[S32CTSessionManager] = None,
+) -> Any:
+    """Launch (or attach to) a headless S32CT ``-serverMode`` instance.
+
+    This is the user's explicit "yes, start it" in the default ``ask`` policy:
+    the MCP otherwise never spawns S32CT. Resolution for the requested port:
+
+    * something already serving there -> attach to it (never launch a second);
+    * a session of ours already ready  -> reuse it;
+    * nothing there                    -> launch, bound to ``installation_path``
+      when given, otherwise to the install selected at startup.
+
+    On success every later live JSON-RPC action on that port is forwarded
+    through this session.
+    """
+
+    from nxp.mcp.s32ct.session import ServerModeUnsupportedError, SessionError
+
+    registry = _require_registry(session_manager)
+
+    install = (
+        _resolve_install_override(str(params["installation_path"]))
+        if params.get("installation_path")
+        else None
+    )
+
+    try:
+        session = registry.get_or_create(params.get("port"), install=install)
+    except ValueError as exc:
+        # A live instance already owns this port under a different install.
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+
+    if params.get("preload_mex"):
+        session.preload_mex = _validate_preload_mex(str(params["preload_mex"]))
+
+    try:
+        state = session.ensure_ready(allow_launch=True)
+    except ServerModeUnsupportedError as exc:
+        # The install launched but never served JSON-RPC: it does not support
+        # -serverMode. Reported separately from a generic failure because the
+        # remedy differs - pick another install, or use the headless CLI - and
+        # retrying this one will never help. The process is already reaped.
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "SERVER_MODE_UNSUPPORTED",
+            error_details={
+                "message": str(exc),
+                "server_mode_supported": False,
+                "remediation": (
+                    "Try another installation (s32ct.env_installs lists them) "
+                    "or use the headless-CLI s32ct.* actions, which need no "
+                    "live session."
+                ),
+                **session.status(),
+            },
+        ) from exc
+    except SessionError as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "EXECUTION_FAILED",
+            error_details={"message": str(exc), **session.status()},
+        ) from exc
+    return {"started": True, "state": str(state), **session.status()}
+
+
+async def server_status(
+    params: dict[str, Any],
+    session_manager: Optional[S32CTSessionManager] = None,
+) -> Any:
+    """Report live-session health for one port, or for every known session.
+
+    With ``port`` (or by default) it reports that single session. With
+    ``all_ports=true`` it reports every session the MCP knows about, which is
+    how an agent juggling several installs sees the whole picture in one call.
+    Read-only: never launches and never stops anything.
+    """
+
+    registry = _require_registry(session_manager)
+
+    if params.get("all_ports"):
+        sessions = registry.sessions()
+        return {
+            "default_port": registry.default_port,
+            "server_mode": str(registry.mode),
+            "session_count": len(sessions),
+            "sessions": [s.status() for s in sessions],
+        }
+
+    port = registry.resolve_port(params.get("port"))
+    session = registry.existing(port)
+    if session is None:
+        # Nothing has used this port yet. That is a legitimate answer, not an
+        # error - report it in the same shape so callers need no special case.
+        return {
+            "state": "stopped",
+            "mode": str(registry.mode),
+            "managed": False,
+            "host": None,
+            "port": port,
+            "pid": None,
+            "process_alive": False,
+            "client_ready": False,
+            "info": (
+                f"No S32CT session has been created for port {port} in this "
+                "MCP process. Call s32ct.server_start to launch or attach one."
+            ),
+        }
+    return session.status()
+
+
+async def server_stop(
+    params: dict[str, Any],
+    session_manager: Optional[S32CTSessionManager] = None,
+) -> Any:
+    """Gracefully stop MCP-managed session(s) via ``framework.exit``.
+
+    Externally attached instances are left running (the MCP did not start
+    them); only the client reference is dropped. A managed instance is asked to
+    exit, then the port release and process exit are enforced so no orphan
+    survives. ``all_ports=true`` stops every managed session - the clean way to
+    tear down a multi-install experiment in one call.
+    """
+
+    registry = _require_registry(session_manager)
+
+    if params.get("all_ports"):
+        reports = registry.shutdown_all()
+        return {"stopped_count": len(reports), "sessions": reports}
+
+    port = registry.resolve_port(params.get("port"))
+    session = registry.existing(port)
+    if session is None:
+        return {
+            "was_managed": False,
+            "method": "noop",
+            "port": port,
+            "info": f"No S32CT session exists for port {port}; nothing to stop.",
+        }
+    return {"port": port, **session.shutdown(save=params.get("save"))}

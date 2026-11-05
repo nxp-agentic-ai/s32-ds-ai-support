@@ -15,12 +15,16 @@ Consumers should import ``ACTIONS`` from this package to build the active
 component action catalog. Individual action constants remain module-level
 implementation details.
 
-The active catalog is the final 14-action, 3-category surface:
-  control (7): set_installation_path, start_gdb, stop_gdb, command, interrupt, transcript, run_ccs_tcl
+The active catalog is the final 19-action, 3-category surface:
+  control (11): set_installation_path, start_gdb, stop_gdb, command, interrupt,
+                transcript, run_ccs_tcl, start_ccs, ccs_command, ccs_transcript,
+                stop_ccs
 
-  inspect (6): installation_path, debug_processes, gdb_client_status, gdb_server, installed_gdbs, compatible_version
+  inspect (7): installation_path, debug_processes, gdb_client_status, gdb_server,
+               installed_gdbs, compatible_version, ccs_bridge
   generate (1): gdb_config_file
 """
+
 
 
 # --- Active catalog imports (control) -------------------------------------
@@ -31,6 +35,10 @@ from .control_command import CONTROL_COMMAND_ACTION
 from .control_interrupt import CONTROL_INTERRUPT_ACTION
 from .control_transcript import CONTROL_TRANSCRIPT_ACTION
 from .control_run_ccs_tcl import CONTROL_RUN_CCS_TCL_ACTION
+from .control_start_ccs import CONTROL_START_CCS_ACTION
+from .control_ccs_command import CONTROL_CCS_COMMAND_ACTION
+from .control_ccs_transcript import CONTROL_CCS_TRANSCRIPT_ACTION
+from .control_stop_ccs import CONTROL_STOP_CCS_ACTION
 
 
 # --- Active catalog imports (inspect) -------------------------------------
@@ -40,6 +48,8 @@ from .inspect_gdb_client_status import INSPECT_GDB_CLIENT_STATUS_ACTION
 from .inspect_gdb_server import INSPECT_GDB_SERVER_ACTION
 from .inspect_installed_gdbs import INSPECT_INSTALLED_GDBS_ACTION
 from .inspect_compatible_version import INSPECT_COMPATIBLE_VERSION_ACTION
+from .inspect_ccs_bridge import INSPECT_CCS_BRIDGE_ACTION
+
 
 # --- Active catalog imports (generate) ------------------------------------
 
@@ -56,6 +66,10 @@ ACTIONS = (
     CONTROL_INTERRUPT_ACTION,
     CONTROL_TRANSCRIPT_ACTION,
     CONTROL_RUN_CCS_TCL_ACTION,
+    CONTROL_START_CCS_ACTION,
+    CONTROL_CCS_COMMAND_ACTION,
+    CONTROL_CCS_TRANSCRIPT_ACTION,
+    CONTROL_STOP_CCS_ACTION,
     # inspect
 
     INSPECT_INSTALLATION_PATH_ACTION,
@@ -64,10 +78,12 @@ ACTIONS = (
     INSPECT_GDB_SERVER_ACTION,
     INSPECT_INSTALLED_GDBS_ACTION,
     INSPECT_COMPATIBLE_VERSION_ACTION,
+    INSPECT_CCS_BRIDGE_ACTION,
     # generate
     GENERATE_GDB_CONFIG_FILE_ACTION,
 
 )
+
 
 
 __all__ = ["ACTIONS"]

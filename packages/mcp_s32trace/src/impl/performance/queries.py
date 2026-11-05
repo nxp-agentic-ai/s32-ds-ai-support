@@ -236,11 +236,11 @@ def query_performance_get_source(
         fn_context = _fn_dict(core_name, fn)
         # Resolve file + line from ELF DWARF index.
         if ds.elf_index:
-            info = ds.elf_index.lookup_symbol(symbol)
-            if info:
-                target_file = info.get("file")
+            resolved = ds.elf_index.resolve_symbol_source(symbol)
+            if resolved:
+                target_file = resolved["file"]
                 if target_line is None:
-                    target_line = info.get("line")
+                    target_line = resolved["line"]
 
     if target_file is None and file_hint:
         target_file = file_hint

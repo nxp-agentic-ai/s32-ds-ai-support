@@ -4,11 +4,13 @@ description: Perform S32SDAF HSE2-oriented authentication workflows by selecting
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-auth-device, s32sdaf-discovery-and-status, s32sdaf-register-key, s32sdaf-generate-debug-card]'
   tags: '[s32sdaf, volkano, hse2, authentication, challenge-response, bootrom, hse-fw, adkp, adk1, security]'
 ---
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 
 # HSE2 Authentication with S32SDAF
 
@@ -34,7 +36,7 @@ themselves, or guessing scheme 2 vs 3 when the distinction matters operationally
 
 | Type | Name | Invocation |
 |------|------|------------|
-| Command | `volkano.exe get_response` | raw HSE2 response with `-scheme_id`/`-oid`/`-key` |
+| Command | `volkano get_response` | raw HSE2 response with `-scheme_id`/`-oid`/`-key` |
 | Tool | `status` | verify MCP/server readiness |
 | Tool | `execute_action(action="discover", params={...})` | check UID presence and key assets |
 | Tool | `execute_action(action="get_response", params={...})` | generic wrapper - UID+challenge only |

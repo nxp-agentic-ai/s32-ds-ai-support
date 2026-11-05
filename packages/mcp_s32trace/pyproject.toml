@@ -4,16 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxp-mcp-s32trace"
-version = "1.0.0"
+version = "2.0.0"
 description = "S32Trace MCP server"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
-  "nxp-mcp-shared==1.0.0",
-  "fastmcp==3.3.1",
-  "pyyaml==6.0.3",
+  "nxp-mcp-shared>=2.0.0,<3",
   # 2.3.3, not the old 2.0.0 floor: 2.0.0 has no cp314 wheel, so pinning it
   # exactly breaks the install on Python 3.14 (it was a minimum, not a target).
-  "pandas==2.3.3",
+  "pandas>=2.3.3,<3",
   "pyelftools==0.31",
 ]
 

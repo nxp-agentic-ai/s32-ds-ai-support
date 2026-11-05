@@ -4,12 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxp-mcp-s32debugger"
-version = "1.0.0"
+version = "2.0.0"
 description = "S32Debugger MCP server"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
-  "nxp-mcp-shared==1.0.0",
-  "fastmcp==3.3.1",
+  "nxp-mcp-shared>=2.0.0,<3",
 ]
 
 [tool.setuptools]
@@ -26,6 +25,9 @@ packages = [
   "nxp.mcp.s32debugger.resources",
   "nxp.mcp.s32debugger.prompts",
 ]
+
+[tool.setuptools.package-data]
+"nxp.mcp.s32debugger.resources" = ["*.tcl"]
 
 
 [project.entry-points."nxp.mcp.servers"]

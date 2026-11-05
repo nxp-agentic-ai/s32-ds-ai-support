@@ -195,6 +195,7 @@ def register_s32flashtool_search_tools(
             component_logger=logger,
             result_normalizer=normalize_s32flashtool_execution_result,
             session_manager=session_manager,
+            server_name=MCP_SERVER_NAME,
         )
 
         return exec_outcome.to_response()

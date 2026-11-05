@@ -1,3 +1,5 @@
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 # HSE2 scheme selection, key paths, and error handling
 
 Decision logic, key-selection guidance, and failure catalog for
@@ -16,7 +18,7 @@ The KB documents a **32-byte challenge** requirement for response calculation.
 
 ## Grounded command reference
 
-`volkano.exe get_response` documented parameters:
+`volkano get_response` documented parameters:
 `-uid <UID value>`, `-oid <OID value>`, `-chlg <challenge value>`,
 `-key [key name]`, `-scheme_id <1|2|3>`.
 

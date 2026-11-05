@@ -20,8 +20,20 @@ Extension point: to expose a new static action, implement it as an
 ``ActionExecutable`` and add it to ``STATIC_ACTIONS`` below.
 """
 
+from nxp.mcp.shared.detect import build_detect_action
+from nxp.mcp.shared.install import INSTALL_PROVIDERS, build_install_actions
+
+# Importing the package registers the S32DS install providers.
+import nxp.mcp.s32ds.install  # noqa: F401
+
 from .start_tool import START_TOOL_ACTION
 
-STATIC_ACTIONS = (START_TOOL_ACTION,)
+DETECT_ACTION = build_detect_action()
 
-__all__ = ["STATIC_ACTIONS", "START_TOOL_ACTION"]
+INSTALL_ACTIONS = build_install_actions(INSTALL_PROVIDERS)
+
+STATIC_ACTIONS = (START_TOOL_ACTION, DETECT_ACTION, *INSTALL_ACTIONS)
+
+__all__ = ["STATIC_ACTIONS", "START_TOOL_ACTION", "DETECT_ACTION", "INSTALL_ACTIONS"]
+
+

@@ -6,28 +6,53 @@ description: >
   `ccs.exe`), CCS Tcl, probe connection,
   target identification, get_target_info, debug lock status, core status,
   attach-ready targets, bring-up from reset, CCS as a fallback after failed
-  GDB startup, or a family-specific CCS attach/core-status sanity check. This
-  skill classifies the goal as generic discovery, attach-ready attach/control,
-  needs initialization, post-GDB-failure diagnostic isolation, or
-  family-specific CCS attach/core-status sanity validation, and treats CCS as the
-  first path for sanity checks, target identification, and core-state requests
-  when no interactive debug session is already active.
+  GDB startup, a family-specific CCS attach/core-status sanity check, or an
+  interactive CCS session (start once, send several commands, keep it open).
+  This skill classifies the goal as generic discovery, attach-ready
+  attach/control, needs initialization, post-GDB-failure diagnostic isolation,
+  family-specific CCS attach/core-status sanity validation, or interactive
+  session, and treats CCS as the first path for sanity checks, target
+  identification, and core-state requests when no interactive debug session is
+  already active.
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32debugger
-  depends_on: '[s32debugger-ccs-generate-self-contained-tcl, s32debugger-ccs-run-tcl-script]'
+  depends_on: '[s32debugger-ccs-generate-self-contained-tcl, s32debugger-ccs-run-tcl-script, s32debugger-ccs-interactive-session]'
   tags: '[s32debugger, ccs, routing]'
 ---
 
 # S32Debugger CCS Execution Router
 
-Route a CCS request to the narrowest correct standalone Tcl workflow before any
-script is generated or executed. This skill separates generic discovery,
-attach-ready control, bring-up, post-GDB-failure isolation, and
-family-specific attach/core-status sanity validation so downstream CCS work is
-chosen deliberately rather than guessed.
+Route a CCS request to the narrowest correct standalone Tcl workflow. This
+skill classifies the goal and then hands off to a downstream skill. It is a
+thin router on purpose: it does **not** contain the procedures to author, to
+execute, or to interactively drive a CCS Tcl script. Those live in the
+downstream skills, and you must load them.
+
+## Mandatory downstream-skill gate
+
+This router cannot complete CCS work on its own. Before doing the work:
+
+- Before authoring or sketching ANY Tcl body, you MUST
+  `use_skill s32debugger-ccs-generate-self-contained-tcl` and follow it. The
+  authoring procedure (capability ladder, DAP-variant resolution, chain-position
+  resolution, endianness setup, register-name casing, capture modes, the
+  `delete all` chain-rebuild rule) lives there, not here.
+- Before executing or validating ANY one-shot Tcl script, you MUST
+  `use_skill s32debugger-ccs-run-tcl-script` and follow it. It is the single
+  documented caller of the `control.run_ccs_tcl` MCP action and owns all
+  one-shot execution evidence and interpretation.
+- Before starting or driving a PERSISTENT interactive CCS session (start once,
+  send several commands, keep it open), you MUST
+  `use_skill s32debugger-ccs-interactive-session` and follow it. It owns the
+  `control.start_ccs` / `control.ccs_command` / `control.ccs_transcript` /
+  `control.stop_ccs` / `inspect.ccs_bridge` lifecycle.
+
+Do not answer a CCS generate/run/interactive request from this router alone. If
+you find yourself about to emit Tcl, invoke execution, or start a session
+without having loaded the matching downstream skill, stop and load it first.
 
 ## When to use
 
@@ -36,203 +61,133 @@ Use this skill when:
   generation/execution.
 - The user wants target identification, target info, attach, core status, or a
   family-specific CCS attach sanity check.
+- The user wants an interactive CCS session: start CCS once and send several
+  commands to the same live process, or keep a session open for follow-up
+  commands.
 - The user wants CCS used as a fallback to isolate whether a failed GDB flow is
   a lower-layer probe/target issue or a higher-layer GDB/session issue.
 - The user wants a probe sanity check, target identification, or core-state
   collection and no interactive debug session is already active.
 
-Do **not** use this skill for:
-- Writing the Tcl body directly; route to
-  `s32debugger-ccs-generate-self-contained-tcl`.
-- Executing an already chosen script without routing/classification; use
-  `s32debugger-ccs-run-tcl-script`.
+Do **not** use this skill to write the Tcl body, to execute a script, or to
+drive a session; route to the downstream skills above.
 
-## Quickstart
+## CCS-first observational rule
 
-### 1. Mandatory reference read
+If the request is only for probe sanity, target information, or core states,
+and no interactive debug session is already active, CCS is the first-choice
+workflow, not a fallback after GDB. Do not detour into a fresh GDB live-session
+path when this rule applies.
 
-Before using this skill, read:
-- `references/authoring-procedure.md`
-- `references/examples.md`
+## One-shot vs interactive
 
-Do not continue until those files have been reviewed.
+- One-shot (`control.run_ccs_tcl`, `s32debugger-ccs-run-tcl-script`): a whole
+  self-contained script runs and the CCS process exits. Default for a single
+  discovery/status proof.
+- Interactive (`control.start_ccs` + `control.ccs_command` + `control.stop_ccs`,
+  `s32debugger-ccs-interactive-session`): CCS is started once and kept alive;
+  commands are sent one at a time to the same live process. Choose this when the
+  user wants to iterate or keep the session open for follow-up commands.
 
-### 2. Triage probe occupancy first when a probe IP is known
+Both still rely on the generate skill for the Tcl command syntax, chain,
+DAP-variant, endianness, register-name, and `delete all` rules.
 
-```
-Input:   probe IP
-Check:   reachability -> open telnet session -> run `who` inside it
-Rule:    a `ccs` process in the `who` output == busy; no `ccs` process == ready
-Output:  stop immediately if a `ccs` process owns the probe; otherwise continue
-```
+## Routing steps
 
-### 3. Apply the CCS-first observational rule
+1. Read `references/authoring-procedure.md` (routing decision tree and
+   classification) and `references/examples.md` (triggers and anti-patterns).
+2. If connecting to an IP/Ethernet probe, note the occupancy check as a
+   precondition for the downstream flow: reachability -> open a telnet session
+   to `<probe-ip>` and run `who` inside it -> a `ccs` process in the output
+   means busy (stop); no `ccs` process means ready. When connecting over USB -
+   the bare `s32dbg` (single probe) or `s32dbg:<probe-mac>` (specific probe among
+   several) - this occupancy check does not apply and is skipped. The downstream
+   skills own the detailed procedure.
 
-Apply the **CCS-first observational rule**.
-See `references/authoring-procedure.md`.
+3. Classify the request into one execution goal and one target state (below).
+4. Select the downstream route from the matrix.
+5. Load the selected downstream skill via `use_skill` before proceeding.
 
-### 4. Keep the minimum ordered generic-discovery sequence inline
+### Target-state classification (pick one)
 
-Use this exact order when routing or sketching the minimum generic CCS fallback:
-1. basic probe reachability check
-2. open a telnet session to `<probe-ip>` and issue `who` inside it
-3. if the `who` output shows a `ccs` process, report the probe as busy and stop
-   immediately; if no `ccs` process is listed, the probe is ready, so continue
-4. `config cc s32dbg:<probe-ip>`
-5. optional `ccs::config_server ...` only when a grounded flow supports it
-6. set an init sequence before chain creation; minimum fallback:
-   `ccs::config_init_action 1 2 0 0 0 0`
-7. `ccs::config_chain {s32cc dap}`
-8. `display ccs::get_target_info`
+- generic discovery
+- attach-ready
+- needs initialization
+- post-GDB-failure diagnostic isolation
+- family-specific attach/core-status sanity validation
 
-### 5. Keep the routing matrix inline
+### Execution-mode classification (pick one)
+
+- one-shot (run a self-contained script and exit)
+- interactive session (start once, send several commands, keep open)
+
+### Routing matrix
 
 | User need / proven layer | Route |
 | --- | --- |
 | need Tcl body, script not yet written | `s32debugger-ccs-generate-self-contained-tcl` |
-| existing Tcl should be run or validated | `s32debugger-ccs-run-tcl-script` |
-| failed GDB flow, lower layers unproven | generic discovery first |
-| generic discovery already succeeded, family chain still unproven | family-specific attach/core-status sanity |
-| attach-ready target, no init needed | attach/control Tcl path |
-| target clearly needs bring-up from reset | init/bring-up Tcl path |
+| existing one-shot Tcl should be run or validated | `s32debugger-ccs-run-tcl-script` |
+| generate and then run (one-shot) | generate skill, then run skill |
+| start CCS once and send several commands / keep session open | `s32debugger-ccs-interactive-session` (generate skill for the command syntax as needed) |
+| failed GDB flow, lower layers unproven | generic discovery first (generate, then run) |
+| generic discovery already succeeded, family chain still unproven | family-specific attach/core-status sanity (generate, then run) |
+| attach-ready target, no init needed | attach/control Tcl path (generate, then run) |
+| target clearly needs bring-up from reset | init/bring-up Tcl path (generate, then run) |
 
-### 6. Keep CCS output and transport rules visible
+## Clarifying-question priority
 
-```
-Prefer: `s32dbg:<probe-ip>` in new user-facing flows
-Prefer: human-readable `display` forms for discovery/status
-Rule:   generic `s32cc dap` discovery should stay the first CCS fallback after
-        ambiguous GDB failure unless deeper family validation is already justified
-Rule:   apply the **CCS-first observational rule**
-```
-
-### 7. Classify capture mode for observational checkpoints
-
-```
-Result-capture mode:  checkpoint returns a Tcl value
-Display-capture mode: checkpoint prints through `display`, `puts`, or `cputs`
-Default:              treat `ccs::all_run_mode` as display-capture mode
-```
-
-If later execution evidence is required, preserve the mandated checkpoint and
-route to a downstream path that uses the correct capture mode.
+Ask only what blocks route choice:
+1. one-shot script or interactive session (start once, send several commands)?
+2. generate or run?
+3. generic discovery or family-specific sanity?
+4. attach-ready or needs initialization?
+5. all-core status or one-core status, if family-specific sanity is requested?
 
 ## Guardrails
 
-**Mandatory reference rule**
-- Read the listed reference files before selecting a branch, generating output,
-  or producing the final answer.
-- Treat the references as part of the skill, not as optional supplemental
-  notes.
-
-**Scope**
-- Route CCS requests only; do not generate the Tcl body here.
-- Keep generation and execution as separate decisions.
-- Preserve the five-state classification: generic discovery, attach-ready,
-  needs initialization, post-GDB-failure isolation, and family-specific
-  attach/core-status sanity validation.
-- For family-specific attach or init behavior, rely on the knowledge DB rather
-  than invented CCS syntax or guessed initialization sequences.
-- Apply the **CCS-first observational rule** for observational requests.
-- Distinguish routing by target state from routing by capture mode.
-
-**Destructive actions**
+- Route only; do not author the Tcl body, execute a script, or drive a session
+  here. Keep generation, one-shot execution, and interactive session as separate
+  decisions, each behind its downstream skill.
+- Preserve the five-state target classification and the one-shot-vs-interactive
+  execution classification.
 - Default to routing and script selection, not execution.
-- If a downstream flow starts the CCS executable (`ccs` / `ccs.exe`), it should terminate that process at
-  request completion unless the user explicitly asks to keep CCS open.
-- If telnet `who` shows another CCS client, stop immediately instead of trying
-  repeated CCS connects.
+- Never invoke `ccs` / `ccs.exe` directly via `execute_command` or any shell
+  command; one-shot execution goes through the `control.run_ccs_tcl` MCP action
+  (run skill) and interactive sessions through the `control.start_ccs` family
+  (interactive skill).
+- For family-specific attach/init behavior, rely on the knowledge DB rather
+  than invented CCS syntax; the downstream skills carry the grounding rules.
+- If target state or execution mode is unclear and it changes the route, ask
+  before routing.
+- If telnet `who` shows another CCS client, the downstream flow must stop
+  instead of retrying CCS connects.
 
-**Refuse-and-escalate**
-- If target state is unclear and it changes the Tcl shape, ask whether the user
-  wants generic discovery, attach-ready control, family-specific attach/status,
-  full bring-up from reset, or post-GDB-failure sanity isolation.
-- If the **CCS-first observational rule** applies, do not detour into a fresh
-  GDB live-session path before CCS Layers 0-2 are considered.
-- If a failed GDB flow has not yet proven lower layers, route to fast probe
-  triage plus generic discovery before any deeper attach/init path.
-- If family-specific chain support appears missing locally, fall back to
-  generic discovery unless the user explicitly needs KB-backed bring-up logic.
-- If early probe triage was impossible and a later CCS connect fails, require
-  telnet `who` before concluding anything deeper.
-- If the mandated checkpoint is display-oriented, do not substitute a different
-  command just to simplify capture.
+## Result contract
 
-**Do**
-- Prefer `s32dbg:<probe-ip>` in new user-facing flows.
-- Prefer human-readable `display` forms for discovery and status output when
-  CCS supports them.
-- Stop at generic `s32cc dap` discovery when that already answers the request.
-- Route `ccs::all_run_mode` requests as display-capture mode unless grounded
-  local evidence proves otherwise.
-
-**Do not**
-- Invoke `ccs` / `ccs.exe` directly via `execute_command` or any shell command;
-  always route script execution through the `control.run_ccs_tcl` MCP action.
-  Search the S32Debugger MCP catalog (`s32debugger_search_actions`) before
-  attempting any shell-level CCS invocation — if the action is present, use it.
-- Jump directly to family-specific attach or full bring-up after a failed GDB
-  session when generic visibility is still unproven.
-- Treat `config cc` success as proof that attach/init will succeed.
-- Use KB helper proc names as if they are live runtime commands without proof.
-- Start, prepare, or inspect a fresh GDB live-session path when the
-  **CCS-first observational rule** applies.
-- Change the family-status checkpoint instead of changing the capture method.
-
-### Clarifying-question priority
-
-Ask only what blocks route choice:
-1. generate or run?
-2. generic discovery or family-specific sanity?
-3. attach-ready or needs initialization?
-4. all-core status or one-core status, if family-specific sanity is requested?
-5. if execution evidence is required, is the proof command expected to be
-   result-captured or display-captured?
-
-### Result contract
-
-A good routing result should contain:
+A good routing result contains:
 - normalized CCS goal
 - target-state classification
-- chosen downstream skill or CCS layer
-- chosen capture mode when relevant
+- execution-mode classification (one-shot vs interactive)
+- chosen downstream skill (and order if more than one is needed)
 - smallest missing blocker
 - short reason for the route
-
-## Validation loop
-0. Confirm the required reference files were reviewed before executing the
-   workflow or finalizing the answer.
-1. Confirm the request is normalized as generate, run, generate-and-run,
-   inspect CCS failure, diagnose failed GDB via CCS, or family-specific sanity.
-2. Confirm target state is classified as one of the five supported states.
-3. If a probe IP is known, verify the fast path was considered: reachability,
-   telnet `who`, busy vs free.
-4. Verify the **CCS-first observational rule** was applied correctly.
-5. Verify the chosen route is the narrowest downstream skill that fits the
-   proven layer: generation vs execution, generic vs family-specific, attach vs
-   bring-up.
-6. Verify the capture mode is identified when the request depends on later
-   machine-readable execution evidence.
-7. Verify no hidden file-path, family-support, or init-sequence assumptions were
-   introduced.
-8. Return a short routing summary with normalized goal, target-state
-   classification, chosen path, capture mode if relevant, reason, smallest
-   missing input, and any GDB-layer isolation hypothesis.
+- confirmation that the downstream skill was loaded via `use_skill`
 
 ## Out of scope
 
-- Authoring the full Tcl script body.
-- Executing a script before routing/classification is settled.
-- Treating family-specific core-status validation as proof of load/run or full
-  bring-up behavior.
-- Skipping probe occupancy checks when the probe IP is already known.
-- Violating the **CCS-first observational rule**.
+- Authoring the full Tcl script body (see the generate skill).
+- Executing a one-shot script (see the run skill).
+- Driving an interactive session (see the interactive-session skill).
+- Any detailed CCS command procedure, capture-mode handling, DAP-variant,
+  chain-position, endianness, register-name, or `delete all` rule: all of that
+  belongs to the downstream skills you must load.
 
 ## See Also
 
-- `references/authoring-procedure.md` - routing decision tree, capability
-  ladder, output-semantics routing, and classification guidance.
+- `references/authoring-procedure.md` - routing decision tree and
+  classification guidance.
 - `references/examples.md` - common triggers, anti-patterns, and concise
   question templates.
 - Related skills: `s32debugger-ccs-generate-self-contained-tcl`,
-  `s32debugger-ccs-run-tcl-script`, `s32debugger-error-resolution`
+  `s32debugger-ccs-run-tcl-script`, `s32debugger-ccs-interactive-session`,
+  `s32debugger-error-resolution`

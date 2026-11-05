@@ -35,6 +35,7 @@ the action handlers delegate to them; they no longer register MCP tools of
 their own.
 """
 
+from nxp.mcp.s32ct.prompts import register_s32ct_prompts
 from nxp.mcp.s32ct.resources.info import register_info_resource
 from nxp.mcp.s32ct.tools.s32ct_search_tools import register_s32ct_search_tools
 
@@ -59,4 +60,15 @@ def register_resources(server, config) -> None:
 
 
 def register_prompts(server, config) -> None:
-    pass
+    """Register the S32CT orchestration prompts.
+
+    These carry the search/execute policy (narrow queries, small limits, live
+    JSON-RPC preferred over the headless-CLI fallback) and the decision rules
+    for picking an execution mode, planning a change, and triaging a failure.
+    Keeping that guidance in prompts rather than in every action description
+    reduces the context an agent needs to load per session.
+    """
+
+    register_s32ct_prompts(server, config)
+
+

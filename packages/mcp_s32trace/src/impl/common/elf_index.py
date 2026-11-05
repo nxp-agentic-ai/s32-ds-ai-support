@@ -139,6 +139,23 @@ class ElfIndex:
             if sym.name == name
         ]
 
+    def resolve_symbol_source(self, name: str) -> "dict[str, Any] | None":
+        """Resolve an ELF symbol name to its (file, line), or None if absent."""
+        matches = self.lookup_symbol(name)
+        if not matches:
+            return None
+        first = matches[0]
+        addr_info = self.lookup_address(first["addr"])
+        resolved_file = first.get("decl_file") or addr_info.get("file")
+        resolved_line = addr_info.get("line")
+        return {
+            "symbol": first["symbol"],
+            "addr": first["addr"],
+            "size": first["size"],
+            "file": resolved_file,
+            "line": resolved_line,
+        }
+
     def lookup_file_line(self, file_hint: str, line: int) -> list[int]:
         """Return addresses for a given file + line number.
 

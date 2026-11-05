@@ -4,21 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxp-mcp-s32flashtool"
-version = "1.0.0"
+version = "2.0.0"
 description = "An MCP server that gives AI assistants deep, hands-on integration with NXP S32 Flash Tool - command line operations."
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
-  "nxp-mcp-shared==1.0.0",
-  "fastmcp==3.3.1",
-  "pyyaml==6.0.3",
-  "pydantic==2.13.4",
+  "nxp-mcp-shared>=2.0.0,<3",
+  "pydantic>=2.13.4,<3",
   # Python < 3.12 needs the typing_extensions TypedDict backport so pydantic
   # (via FastMCP) can build tool schemas. 4.12 was the documented *minimum*;
   # the exact pin is 4.15.0 because pydantic 2.13.4 requires >=4.14.1.
-  "typing_extensions==4.15.0",
+  "typing_extensions>=4.15.0,<5",
   # PEP 440 version parsing/comparison for tool version detection
   # (see impl/handlers/versioning.py).
-  "packaging==26.2",
+  "packaging>=26.2,<27",
 ]
 
 

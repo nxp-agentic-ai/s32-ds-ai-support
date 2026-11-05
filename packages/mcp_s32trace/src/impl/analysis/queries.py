@@ -107,16 +107,51 @@ def _row_to_dict(row: Any) -> dict[str, Any]:
     return d
 
 
-def _match_selector(df: Any, sel: dict[str, Any]) -> Any:
+def _build_elf_symbol_series(df: Any, ds: Any) -> Any:
+    """Build a Series of ELF-resolved symbol+offset strings aligned with df.index."""
+    import pandas as pd
+
+    if "address_int" not in df.columns:
+        return pd.Series([""] * len(df), index=df.index, dtype=str)
+
+    # Resolve each unique address exactly once.
+    unique_addrs = df["address_int"].dropna().unique()
+    addr_to_sym: dict[int, str] = {}
+    for raw_addr in unique_addrs:
+        addr = int(raw_addr)
+        info = ds.elf.lookup_address(addr)
+        sym = info.get("symbol")
+        offset = info.get("offset")
+        if sym is not None and offset is not None:
+            addr_to_sym[addr] = f"{sym}+0x{int(offset):x}"
+        elif sym is not None:
+            addr_to_sym[addr] = sym
+
+    def _resolve(addr_val: Any) -> str:
+        if addr_val is None:
+            return ""
+        try:
+            return addr_to_sym.get(int(addr_val), "")
+        except (TypeError, ValueError):
+            return ""
+
+    return df["address_int"].map(_resolve).fillna("")
+
+
+def _match_selector(df: Any, sel: dict[str, Any], ds: Any = None) -> Any:
     """Apply a filter selector to a DataFrame and return a boolean mask."""
     import pandas as pd
     mask = pd.Series([True] * len(df), index=df.index)
 
     symbol_pat = sel.get("symbol")
-    if symbol_pat and "elf_symbol" in df.columns:
-        mask &= df["elf_symbol"].fillna("").str.contains(symbol_pat, regex=True, na=False)
-    elif symbol_pat and "description" in df.columns:
-        mask &= df["description"].fillna("").str.contains(symbol_pat, regex=True, na=False)
+    if symbol_pat:
+        if ds is not None:
+            # Match against ELF-resolved symbol+offset (same source as summary).
+            # Use literal matching so '+' in e.g. "main+0x1d" is not a regex metachar.
+            elf_sym_series = _build_elf_symbol_series(df, ds)
+            mask &= elf_sym_series.str.contains(symbol_pat, regex=False, na=False)
+        elif "description" in df.columns:
+            mask &= df["description"].fillna("").str.contains(symbol_pat, regex=True, na=False)
 
     pc_range = sel.get("pc_range")
     if pc_range and "address_int" in df.columns:
@@ -238,19 +273,63 @@ def query_find_event(
     limit = min(limit, MAX_ROWS)
     df = ds.parent_df
 
-    mask = _match_selector(df, selector)
-    matched = df[mask].head(limit)
-    total_matches = int(mask.sum())
+    instr_re: str | None = selector.get("instruction_regex")
 
+    if not instr_re:
+        # Parent-event path (no instruction_regex).
+        mask = _match_selector(df, selector, ds)
+        matched = df[mask].head(limit)
+        total_matches = int(mask.sum())
+
+        budget = [MAX_SRC_BYTES]
+        rows: list[dict[str, Any]] = []
+        for _, row in matched.iterrows():
+            d = _row_to_dict(row)
+            enriched = _enrich_row(d, ds, include_source, snippet_window, budget)
+            if include_details:
+                idx = df.index.get_loc(row.name)
+                enriched["details"] = ds.details[idx] if idx < len(ds.details) else []
+            rows.append(enriched)
+
+        return {
+            "total_matches": total_matches,
+            "returned": len(rows),
+            "limit": limit,
+            "rows": rows,
+        }
+
+    # Instruction-level path: match instr_text on detail rows.
+    try:
+        pattern = re.compile(instr_re)
+    except re.error as exc:
+        return {"error": f"Invalid instruction_regex: {exc}"}
+
+    # Apply any parent-level filters first to limit the scan.
+    parent_selector = {k: v for k, v in selector.items() if k != "instruction_regex"}
+    if parent_selector:
+        parent_mask = _match_selector(df, parent_selector)
+        candidate_positions = [df.index.get_loc(i) for i in df.index[parent_mask]]
+    else:
+        candidate_positions = list(range(len(df)))
+
+    total_matches = 0
     budget = [MAX_SRC_BYTES]
-    rows: list[dict[str, Any]] = []
-    for i, (_, row) in enumerate(matched.iterrows()):
-        d = _row_to_dict(row)
-        enriched = _enrich_row(d, ds, include_source, snippet_window, budget)
-        if include_details:
-            idx = df.index.get_loc(row.name)
-            enriched["details"] = ds.details[idx] if idx < len(ds.details) else []
-        rows.append(enriched)
+    rows = []
+
+    for pos in candidate_positions:
+        detail_list = ds.details[pos] if pos < len(ds.details) else []
+        parent_row = df.iloc[pos]
+
+        for detail in detail_list:
+            instr_text: str | None = detail.get("instr_text")
+            if instr_text is None or not pattern.search(instr_text):
+                continue
+            total_matches += 1
+            if len(rows) < limit:
+                parent_d = _row_to_dict(parent_row)
+                enriched = _enrich_row(parent_d, ds, include_source, snippet_window, budget)
+                enriched["matched_instruction"] = detail
+                rows.append(enriched)
 
     return {
         "total_matches": total_matches,
@@ -337,8 +416,8 @@ def query_time_between(
     """
     df = ds.parent_df
 
-    from_mask = _match_selector(df, from_selector)
-    to_mask = _match_selector(df, to_selector)
+    from_mask = _match_selector(df, from_selector, ds)
+    to_mask = _match_selector(df, to_selector, ds)
 
     from_df = df[from_mask]
     to_df = df[to_mask]
@@ -432,8 +511,8 @@ def query_range_events(
         else:
             subset = df
     elif from_selector and to_selector:
-        from_mask = _match_selector(df, from_selector)
-        to_mask = _match_selector(df, to_selector)
+        from_mask = _match_selector(df, from_selector, ds)
+        to_mask = _match_selector(df, to_selector, ds)
         from_df = df[from_mask]
         to_df = df[to_mask]
         if from_df.empty or to_df.empty:
@@ -497,15 +576,13 @@ def query_get_source(
         return {"error": "No source root is configured for this trace session."}
 
     if symbol is not None:
-        matches = ds.elf.lookup_symbol(symbol)
-        if not matches:
+        resolved = ds.elf.resolve_symbol_source(symbol)
+        if resolved is None:
             return {"error": f"Symbol '{symbol}' not found in ELF."}
-        addr = matches[0]["addr"]
-        le = ds.elf.addr_to_line.get(addr)
-        if le is None:
+        if resolved["file"] is None:
             return {"error": f"No DWARF line info for symbol '{symbol}'."}
-        file_hint = le.file
-        line = le.line
+        file_hint = resolved["file"]
+        line = resolved["line"]
 
     if not file_hint or line is None:
         return {"error": "Provide 'file_hint' + 'line' or 'symbol'."}

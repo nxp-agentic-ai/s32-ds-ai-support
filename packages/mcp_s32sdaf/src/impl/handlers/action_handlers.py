@@ -41,7 +41,7 @@ logger = logging.getLogger(MCP_SERVER_NAME)
 # single numeric code has exactly one meaning across the whole MCP layer.
 _INVALID_PARAMS_CODE = errors.INVALID_PARAMS       # bad / missing input parameters
 _PRECONDITION_CODE = errors.FORWARD_ERROR          # environment / installation precondition failed
-_EXECUTION_FAILED_CODE = errors.EXECUTION_FAILED   # volkano.exe ran but reported a failure
+_EXECUTION_FAILED_CODE = errors.EXECUTION_FAILED   # the Volkano binary ran but reported a failure
 _BLOCKED_CODE = errors.CONFIRMATION_REQUIRED       # destructive op blocked pending confirmation
 
 
@@ -115,19 +115,20 @@ def _resolve_folder(
 
 def _run_volkano_result(result: dict, *, warning: Optional[str] = None) -> dict:
     """Map a VolkanoClient result dict onto a standardized success payload,
-    or raise ActionExecutionError when volkano.exe reported a failure."""
+    or raise ActionExecutionError when the Volkano binary reported a failure."""
     output = result.get("output", "")
     if result.get("status") == "error":
         raise ActionExecutionError(
             _EXECUTION_FAILED_CODE,
             "EXECUTION_FAILED",
             error_details={
-                "message": output or "volkano.exe reported a failure.",
+                "message": output or "The Volkano binary reported a failure.",
                 "exit_code": result.get("exit_code", -1),
                 "command": result.get("command"),
             },
         )
     payload: dict[str, Any] = {
+
         "output": output,
         "exit_code": result.get("exit_code", 0),
     }
@@ -146,7 +147,7 @@ async def find_installation(
     params: dict[str, Any],
     session_manager: Optional[S32SdafSessionManager] = None,
 ) -> Any:
-    """List Volkano installations under C:/NXP/S32DS*, C:/NXP/S32SDAF*, C:/NXP/SDAF*, and C:/NXP/S32DBG*."""
+    """List Volkano installations under the platform NXP roots (S32DS*/S32SDAF*/SDAF*/S32DBG*)."""
 
     found = vc.find_volkano_installations()
     installations = [
@@ -376,13 +377,14 @@ async def wrap_key(
     """Wrap a plain key using the smart card's public wrapping key."""
     folder = _resolve_folder(params, session_manager)
 
-    utils_exe = Path(folder) / "volkano_utils.exe"
+    utils_exe = Path(folder) / vc.VOLKANO_UTILS_BIN
     if not utils_exe.exists():
         raise ActionExecutionError(
             _PRECONDITION_CODE,
             "PRECONDITION_FAILED",
-            error_details={"message": f"volkano_utils.exe not found at {utils_exe}."},
+            error_details={"message": f"{vc.VOLKANO_UTILS_BIN} not found at {utils_exe}."},
         )
+
 
     plain_key = params.get("plain_key")
     public_key = params.get("public_key")
@@ -404,7 +406,7 @@ async def update_pwd(
 ) -> Any:
     """Set the first smart-card user password, or update an existing one.
 
-    Uses ``volkano.exe -cmd update_pwd -new_pwd <new_password>``. For a
+    Uses ``volkano -cmd update_pwd -new_pwd <new_password>``. For a
     first-password initialization on a newly initialized card, no current
     password is supplied. For an update of an already-provisioned card, the
     current password is mandatory and is passed as ``-pw <current_password>``.
@@ -541,17 +543,19 @@ async def get_response(
                 )
         elif "Missing key type" in output and not key and not key_name:
             hint = (
-                "The installed volkano.exe requires a key selector for this flow. "
+                "The installed Volkano binary requires a key selector for this flow. "
+
                 "Try key='ADKP', key='ADK1' (with oid), or a kUID selector."
             )
         raise ActionExecutionError(
             _EXECUTION_FAILED_CODE,
             "EXECUTION_FAILED",
             error_details={
-                "message": output or "volkano.exe reported a failure.",
+                "message": output or "The Volkano binary reported a failure.",
                 "exit_code": result.get("exit_code", -1),
                 "command": result.get("command"),
                 **({"diagnostic_hint": hint} if hint else {}),
+
             },
         )
 

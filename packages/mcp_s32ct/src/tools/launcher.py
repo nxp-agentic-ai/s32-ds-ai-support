@@ -51,6 +51,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
+from nxp.mcp.shared.install import default_scan_roots, parse_s32ds_version
+
 from nxp.mcp.s32ct.metadata.server import MCP_SERVER_NAME
 
 logger = logging.getLogger(MCP_SERVER_NAME)
@@ -72,26 +74,11 @@ class InstallInfo:
     version_label: str
 
 
-def _default_scan_roots() -> list[Path]:
-    """Default scan roots, in order. Non-existent entries are skipped."""
-    roots: list[Path] = [Path(r"C:\NXP")]
-    for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-        val = os.environ.get(env_var)
-        if val:
-            roots.append(Path(val) / "NXP")
-    roots.append(Path("/opt/nxp"))  # Linux conventional location
-    home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
-    if home:
-        roots.append(Path(home) / "NXP")
-    return roots
+_default_scan_roots = default_scan_roots
 
 
 _DESKTOP_VERSION_RE = re.compile(
-    r"^S32ConfigTools\.(?P<year>\d{4})\.R(?P<release>\d+)(?:\.(?P<patch>\d+))?$",
-    re.IGNORECASE,
-)
-_S32DS_VERSION_RE = re.compile(
-    r"^S32DS\.(?P<major>\d+)\.(?P<minor>\d+)(?:\.(?P<patch>\d+))?$",
+    r"^S32ConfigTools\.(?P<year>\d{4})\.R(?P<release>\d+)(?:\.(?P<patch>\d+))?(?:_.*)?$",
     re.IGNORECASE,
 )
 
@@ -107,15 +94,8 @@ def _parse_desktop_version(dirname: str) -> tuple[tuple[int, ...], str]:
     return (year, release, patch), label
 
 
-def _parse_s32ds_version(dirname: str) -> tuple[tuple[int, ...], str]:
-    m = _S32DS_VERSION_RE.match(dirname)
-    if not m:
-        return (), ""
-    major = int(m["major"])
-    minor = int(m["minor"])
-    patch = int(m["patch"] or 0)
-    label = f"{major}.{minor}" + (f".{patch}" if patch else "")
-    return (major, minor, patch), label
+_parse_s32ds_version = parse_s32ds_version
+
 
 def discover_installs(roots: Optional[Iterable[Path]] = None) -> list[InstallInfo]:
     """Probe the filesystem and return every S32CT install found.

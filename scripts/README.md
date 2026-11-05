@@ -59,13 +59,17 @@ python scripts/create_deploy_package.py
 ### Usage
 
 ```shell
-python scripts/create_deploy_package.py [--version X.Y.Z] [--output <path>]
+python scripts/create_deploy_package.py [--version X.Y.Z] [--output <path>] [--fetch-external] [--whl-dir DIR]
 ```
 
 | Argument | Default | Description |
 |---|---|---|
 | `--version X.Y.Z` | read from `[project].version` in `pyproject.toml` | Version string to stamp into the installer banner and output filename |
-| `--output <path>` | `dist/nxp-mcp-installer-<ver>.pyz` | Full output path for the `.pyz` file |
+| `--output <path>` | `dist/s32ds-agentic-ai-installer-<ver>.pyz` | Full output path for the `.pyz` file |
+| `--fetch-external` | off | Download the core wheels (`nxp-mcp-shared`, `nxp-mcp-gateway`, `nxp-mcp-knowledge`) declared under `[[tool.nxp-mcp.external]]` in the root `pyproject.toml` from the [mcp-core](https://github.com/nxp-agentic-ai/mcp-core) GitHub release (exact tag) into `dist/external/` |
+| `--whl-dir DIR` | - | Additional folder with pre-built wheels (repeatable), used instead of or together with `--fetch-external` |
+
+The core wheels are not built from this repository, so one of `--fetch-external` or `--whl-dir` is required. Downloading from a private repository needs a `GITHUB_TOKEN` (or `GH_TOKEN`) environment variable; `HTTPS_PROXY` is honoured. Without `--fetch-external` the script makes no network access.
 
 The version is resolved in this order:
 1. `--version` CLI argument (if supplied)
@@ -76,8 +80,12 @@ The version is resolved in this order:
 ### Examples
 
 ```shell
-rem Standard build - version read automatically from pyproject.toml
-python scripts/create_deploy_package.py
+rem Standard build - version read automatically from pyproject.toml,
+rem core wheels downloaded from the mcp-core GitHub release
+python scripts/create_deploy_package.py --fetch-external
+
+rem Use core wheels that are already on disk
+python scripts/create_deploy_package.py --whl-dir C:/tmp/mcp-core-2.0.0
 
 rem Override version explicitly
 python scripts/create_deploy_package.py --version 1.0.0

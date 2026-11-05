@@ -61,12 +61,26 @@ Each carries <Name> and <DefaultValue> children.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 import shutil
 from pathlib import Path
 from typing import Any
 
 import xml.etree.ElementTree as ET
+
+class ConfiguratorValidationError(ValueError):
+    """Raised when a core, sink, or module name is not found in the config."""
+
+    def __init__(self, kind: str, name: str, valid: list[str]) -> None:
+        self.kind = kind
+        self.name = name
+        self.valid = valid
+        super().__init__(
+            f"Unknown {kind} '{name}'. "
+            f"Valid {kind} names for this config: {valid}"
+        )
+
 
 # Attribute tag names that carry <Name>/<DefaultValue>.
 _ATTR_TAGS = {
@@ -159,7 +173,8 @@ def default_output_dir(user_home: str | None = None) -> Path:
     Scans ``<user_home>/runtime-*-ds<X>.<Y>.<Z>`` directories, sorts by the
     version tuple (newest first), and returns the ``platformConfig`` path
     inside that workspace's ``.metadata/.plugins/com.freescale.sa`` folder.
-    Creates the path if it does not yet exist.
+    Creates the path if it does not yet exist.  Works on Windows and Linux
+    (S32DS uses the same workspace naming on both platforms).
 
     Raises FileNotFoundError when no matching workspace is found.
     """
@@ -773,6 +788,71 @@ def _apply_timestamp_generator(
                 applied.append(f"timestamp_generator.{key}")
 
 
+def _validate_server_port(value: Any) -> str:
+    """Validate and normalise a TCP port number."""
+    if isinstance(value, bool):
+        raise ValueError(
+            f"Invalid server_port {value!r}: expected an integer in 0-65535, got bool."
+        )
+    if isinstance(value, int):
+        port = value
+    else:
+        s = str(value).strip()
+        if not s.isdigit():
+            raise ValueError(
+                f"Invalid server_port {value!r}: must be a numeric string representing "
+                "an integer in range 0-65535."
+            )
+        port = int(s)
+    if not (0 <= port <= 65535):
+        raise ValueError(
+            f"Invalid server_port {value!r}: port number {port} is outside the valid "
+            "range 0-65535."
+        )
+    return str(port)
+
+_HOSTNAME_LABEL_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9\-]{0,61}[A-Za-z0-9])?$")
+
+
+def _validate_server_address(value: Any) -> str:
+    """Validate a server address (IPv4, IPv6, or hostname)."""
+    if not isinstance(value, str):
+        raise ValueError(
+            f"Invalid server_address {value!r}: expected a non-empty string."
+        )
+    s = value.strip()
+    if not s:
+        raise ValueError("Invalid server_address: value must not be empty.")
+    if re.search(r"\s", s):
+        raise ValueError(
+            f"Invalid server_address {value!r}: value must not contain whitespace."
+        )
+
+    ip_candidate = s[1:-1] if (s.startswith("[") and s.endswith("]")) else s
+    try:
+        ipaddress.ip_address(ip_candidate)
+        return s
+    except ValueError:
+        pass
+
+    if len(s) > 253:
+        raise ValueError(
+            f"Invalid server_address {value!r}: hostname exceeds 253 characters."
+        )
+    labels = s.rstrip(".").split(".")
+    for label in labels:
+        if not label:
+            raise ValueError(
+                f"Invalid server_address {value!r}: hostname contains an empty label."
+            )
+        if not _HOSTNAME_LABEL_RE.match(label):
+            raise ValueError(
+                f"Invalid server_address {value!r}: hostname label {label!r} contains "
+                "invalid characters."
+            )
+    return s
+
+
 def _apply_target_access(
     cfg: ET.Element, ta_patches: dict, applied: list[str]
 ) -> None:
@@ -780,8 +860,8 @@ def _apply_target_access(
     if ta_block is None:
         return
     mapping = {
-        "server_address":       ("ServerAddress", str),
-        "server_port":          ("ServerPort", str),
+        "server_address":       ("ServerAddress", _validate_server_address),
+        "server_port":          ("ServerPort", _validate_server_port),
         "launch_name":          ("LaunchName", str),
         "target_access_method": ("Target Access Method", str),
         "reset_before_config":  ("ResetBeforeConfig", lambda v: "true" if v else "false"),
@@ -805,11 +885,18 @@ def _apply_data_streams(
         return
     if "trace_location" in ds_patches:
         val = ds_patches["trace_location"]
-        if isinstance(val, list):
-            val = ",".join(val)
+        if not isinstance(val, list):
+            val = [val]
+        valid_sinks = [
+            cb.findtext("Name", "").strip()
+            for cb in ds_block.findall("ConfigBlock")
+        ]
+        unknown = [v for v in val if v not in valid_sinks]
+        if unknown:
+            raise ConfiguratorValidationError("sink", unknown[0], valid_sinks)
         attr_el = _find_attribute(ds_block, "TraceLocation")
         if attr_el is not None:
-            _set_default_value(attr_el, str(val))
+            _set_default_value(attr_el, ",".join(val))
             applied.append("data_streams.trace_location")
     if "continuous_collection" in ds_patches:
         attr_el = _find_attribute(ds_block, "Continuous Collection")
@@ -828,7 +915,10 @@ def _apply_sink_patches(
     for sink_name, overrides in sinks.items():
         sink_cb = _find_config_block(ds_block, sink_name)
         if sink_cb is None:
-            continue
+            raise ConfiguratorValidationError(
+                "sink", sink_name,
+                [cb.findtext("Name", "").strip() for cb in ds_block.findall("ConfigBlock")],
+            )
         bool_mapping = {
             "enable_buffer":    "Enable Buffer",
             "scatter_gather":   "Scatter-Gather",
@@ -878,7 +968,10 @@ def _apply_soc_module_patches(
     for mod_name, overrides in modules.items():
         mod_cb = _find_config_block(soc_block, mod_name)
         if mod_cb is None:
-            continue
+            raise ConfiguratorValidationError(
+                "soc_module", mod_name,
+                [cb.findtext("Name", "").strip() for cb in soc_block.findall("ConfigBlock")],
+            )
 
         if "enabled" in overrides:
             val = "true" if overrides["enabled"] else "false"
@@ -928,7 +1021,7 @@ def _apply_core_patches(
     for ui_name, overrides in core_patches.items():
         cb = core_map.get(ui_name)
         if cb is None:
-            continue
+            raise ConfiguratorValidationError("core", ui_name, sorted(core_map))
 
         for key, xml_name in bool_mapping.items():
             if key in overrides:

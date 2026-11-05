@@ -23,6 +23,7 @@ LIST_PLATFORM_FILES_ACTION = ActionExecutable(
             "Discover installation content: target binaries, flash algorithms, "
             "supported-device docs, example blobs, and example PDFs. Use this "
             "before flash operations to find valid target/algorithm paths."
+            "Always start with bin_type=`supported` or knowledgebase search."
         ),
         params=(
             ActionParameter(
@@ -55,7 +56,7 @@ LIST_PLATFORM_FILES_ACTION = ActionExecutable(
                 schema={
                     "type": "string",
                     "description": (
-                        "Optional case-insensitive substring filter applied to each entry "
+                        "Optional, recommended case-insensitive substring filter applied to each entry "
                         "after the list is built. Only entries whose string form contains "
                         "the given text are kept. When omitted or empty, no filtering is applied."
                     ),

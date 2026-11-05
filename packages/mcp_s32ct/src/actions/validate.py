@@ -115,6 +115,7 @@ VALIDATE_ACTION = ActionExecutable(
             P.S32CT_LAUNCHER,
             P.LAUNCHER_INI,
             P.TIMEOUT_S,
+            P.ON_OPEN_CONFIG,
         ),
         preconditions=(
             "project_path must be an existing .mex file.",

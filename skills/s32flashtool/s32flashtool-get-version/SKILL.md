@@ -73,7 +73,7 @@ verdict in addition to the CLI banner.
 ```json
 {
   "mcp_server_name": "s32flashtool",
-  "mcp_server_version": "1.0.0",
+  "mcp_server_version": "2.0.0",
   "target_tool_version": "2.4.3",
   "installed_tool": {
     "detected": true,
@@ -97,7 +97,7 @@ verdict in addition to the CLI banner.
 
 Report the version verbatim and label its source, e.g.
 `Installed CLI: S32 Flash Tool 2.4.3, build 260812` or
-`MCP s32flashtool 1.0.0, validated against tool 2.4.3 (installed tool matches)`.
+`MCP s32flashtool 2.0.0, validated against tool 2.4.3 (installed tool matches)`.
 ## Validation loop
 
 A successful execution normally returns:

@@ -17,7 +17,7 @@ allowed-tools: Read, Grep, Glob
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32ct
   depends_on: "s32ct-distributions"
   tags: '[s32ct, configuration-tools, knowledge, discovery, pins, read-only]'
@@ -45,6 +45,21 @@ unrelated to FreeMASTER.
   `Siul2_Port_Ip_Cfg.[ch]` / `Tspc_Port_Ip_Cfg.[ch]` (use
   `s32ct-generate-code`); peripheral or clock queries (use
   `s32ct-peripherals-info` / `s32ct-clocks-info`).
+
+## Prefer the live session when one is running
+
+This skill reads the `.mex` **file on disk**, so it reports what was last saved.
+If the user has the configuration open in a running S32CT instance, that file
+may be stale, and computed values (resolved frequencies, the current Problems
+view, legal values for a setting) are only available from the live model.
+
+Check `jsonrpc_available` on a `nxp_s32ct_search_actions` response:
+- `true` -> prefer the live read-only methods (`pins.listRoutedPins`, `pins.listSignalPins`, `pins.listPeripheralSignals`, `pins.getPinProperties`); see
+  `s32ct-live-session`.
+- `false` -> no instance answered; continue with this skill.
+
+Use this skill deliberately when the question really is about the file on disk
+(for example auditing a committed `.mex`), not about the open session.
 
 ## Available Capabilities
 
@@ -207,3 +222,5 @@ is quoted.
   `s32ct-generate-code` (emit `Siul2_Port_Ip_Cfg.[ch]` /
   `Tspc_Port_Ip_Cfg.[ch]`), `s32ct-distributions` (install-root
   discovery).
+- `s32ct-live-session` - drive a running S32CT instance over live JSON-RPC
+  instead of the headless launcher.

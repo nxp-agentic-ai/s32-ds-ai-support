@@ -4,11 +4,13 @@ description: Provide a single operational entry point for all S32SDAF / Volkano 
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-kb-entrypoint, s32sdaf-discovery-and-status, s32sdaf-auth-device, s32sdaf-hse2-authentication, s32sdaf-register-key, s32sdaf-generate-debug-card, s32sdaf-secure-debug-session]'
   tags: '[s32sdaf, volkano, smartcard, authentication, challenge-response, get-response, hse2, adkp, kuid, adk1, security]'
 ---
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 
 # S32SDAF Unified Get Response
 
@@ -22,7 +24,7 @@ authentication helper - it is its own operational workflow.
 ## When to use
 
 Use this skill whenever the user wants to calculate a response through
-`volkano.exe get_response`: generic UID+challenge, requests naming a key family
+`volkano get_response`: generic UID+challenge, requests naming a key family
 (`ADKP`, `kUID`, `ADK1`), requests naming `scheme_id` 1/2/3, UID-by-index
 references (`UID#2`), cases where wrapper-vs-raw selection matters, and flows
 needing OID/key-name context for ADK1.
@@ -38,7 +40,7 @@ raw-command selectors it does not actually expose.
 | Tool | `status` | verify MCP server reachability/config |
 | Tool | `execute_action(action="discover", params={...})` | inspect UIDs/keys; resolve `UID#<n>` |
 | Tool | `execute_action(action="get_response", params={...})` | wrapper for cases that fit its surface |
-| Command | raw `volkano.exe get_response` | raw-capable path for selectors beyond the wrapper |
+| Command | raw `volkano get_response` | raw-capable path for selectors beyond the wrapper |
 | Reference | Cases, decision table, error catalog | `references/cases-and-errors.md` |
 
 Do not assume any wrapper selector (`key`, `oid`, `scheme_id`, `key_name`)

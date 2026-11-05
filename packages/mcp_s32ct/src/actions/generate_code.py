@@ -64,6 +64,23 @@ GENERATE_CODE_ACTION = ActionExecutable(
             P.S32CT_LAUNCHER,
             P.LAUNCHER_INI,
             P.TIMEOUT_S,
+            ActionParameter(
+                name="on_open_config",
+                required=False,
+                schema={
+                    "type": "string",
+                    "description": (
+                        "Only used when the action runs on the live S32CT "
+                        "session. If another configuration (or unsaved "
+                        "changes) is open there, the call stops with "
+                        "CONFIRMATION_REQUIRED. Ask the user, then call again "
+                        "with 'save' (save the open configuration first) or "
+                        "'replace' (discard it)."
+                    ),
+                    "enum": ["ask", "save", "replace"],
+                    "default": "ask",
+                },
+            ),
         ),
         preconditions=(
             "project_path must be an existing .mex file.",
@@ -75,6 +92,10 @@ GENERATE_CODE_ACTION = ActionExecutable(
             "invalid model produces sources that will not compile.",
             "Run s32ct.sanitize first when the .mex was produced by splicing an "
             "example instance block into a template.",
+            "When a live S32CT session is running, Pins / Clocks / Peripherals "
+            "with export_kind=ExportSrc run on that session (faster); anything "
+            "else uses the headless CLI. The response field execution_mode "
+            "says which path ran.",
         ),
         related_actions=(
             "s32ct.validate",

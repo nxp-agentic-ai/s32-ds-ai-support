@@ -238,6 +238,7 @@ def _build_configure_action(
         P.APPLY_USE_CASE,
         P.SET_VALUES,
         P.GET_VALUES,
+        P.ON_OPEN_CONFIG,
         # Subsystem-specific flags.
         *extra_params,
         # Validation and export.

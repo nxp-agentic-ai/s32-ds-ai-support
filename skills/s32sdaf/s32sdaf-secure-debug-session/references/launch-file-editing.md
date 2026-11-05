@@ -18,8 +18,13 @@ Each config is stored under the project's `Project_Settings/Debugger/` folder as
 If unsure, search the workspace:
 
 ```
+# Windows
 dir /s /b "<workspace>" | findstr /i "<config-name>.launch"
+
+# Linux
+find "<workspace>" -iname "<config-name>.launch"
 ```
+
 
 ## 2. Required attributes
 
@@ -65,18 +70,20 @@ before `startDebug` can unlock the chip. If it is not yet registered:
    (`terminateDebug`).
 2. Read the UID/status from the target:
    ```
-   <S32DS>\tools\S32Debugger\Debugger\Server\gta\gta.exe -t s32dbg:<probe>
+   # Windows: <S32DS>\tools\S32Debugger\Debugger\Server\gta\gta.exe -t s32dbg:<probe>
+   # Linux:   <S32DS>/tools/S32Debugger/Debugger/Server/gta/gta -t s32dbg:<probe>
    ```
+
    - `<probe>` = the S32 Debug Probe **IP** (Ethernet) or its USB connection
      string. Do **not** assume `127.0.0.1`: that loopback is the GTA server, not
      the probe address; using it typically yields `SoC Error 301` / `327`.
 
      ```
      # Ethernet probe
-     gta.exe -t s32dbg:192.168.0.1
+     gta -t s32dbg:192.168.0.1
 
      # USB probe (Windows — use the probe serial number)
-     gta.exe -t s32dbg:usb:<serial>
+     gta -t s32dbg:usb:<serial>
      ```
    - On success GTA prints the security state and the Device Unique ID (UID).
 3. Register the UID with the sample's ADKP:
@@ -90,13 +97,14 @@ before `startDebug` can unlock the chip. If it is not yet registered:
 4. Confirm with `execute_action(action="discover", params={...})` that the UID
    now lists `ADKP`.
 
-### GTA `gta.exe -t s32dbg:<probe>` error codes
+### GTA `gta -t s32dbg:<probe>` error codes
 
 | Symptom | Likely cause | Fix |
 |---------|--------------|-----|
 | `ccs:CC driver failure` / `SoC Error 301` | Probe/target unreachable, CC driver could not open the connection | Verify the probe is powered and reachable; use the real probe IP/USB string, not `127.0.0.1`; ensure no other tool/session holds the probe |
 | `SoC Error 327` | Target not responding / wrong probe address / board off | Power-cycle the board, confirm cabling and probe address |
-| GTA hangs or refuses to start | A debug session or another GTA instance is already running | Terminate the debug session (`terminateDebug`); if it still hangs, confirm no stale `gta.exe` remains and kill it - on Windows: `taskkill /F /IM gta.exe` - then retry |
+| GTA hangs or refuses to start | A debug session or another GTA instance is already running | Terminate the debug session (`terminateDebug`); if it still hangs, confirm no stale `gta` process remains and kill it - on Windows: `taskkill /F /IM gta.exe`; on Linux: `pkill -f gta` - then retry |
+
 
 ## Error catalog
 

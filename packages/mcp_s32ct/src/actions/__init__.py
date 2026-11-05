@@ -28,6 +28,8 @@ Categories:
 * ``validate``  - the Problems-View validation gate.
 * ``sanitize``  - cross-reference repair for spliced projects.
 * ``env``       - read-only environment / installation probes.
+* ``server``    - headless '-serverMode' session lifecycle: start / status /
+  stop of the long-lived instance that backs the live JSON-RPC surface.
 """
 
 from .configure_cli import CONFIGURE_CLI_ACTION
@@ -37,8 +39,10 @@ from .gtm import GTM_ACTIONS
 from .inspect import INSPECT_ACTIONS
 from .lookup import LOOKUP_ACTIONS
 from .sanitize import SANITIZE_ACTION
+from .server import SERVER_ACTIONS
 from .validate import VALIDATE_ACTION
 from ._configure_factory import CONFIGURE_SUBSYSTEM_ACTIONS
+
 
 CONFIGURE_ACTIONS: tuple = (
     CONFIGURE_CLI_ACTION,
@@ -61,6 +65,7 @@ ACTIONS: tuple = (
     *VALIDATE_ACTIONS,
     *SANITIZE_ACTIONS,
     *ENV_ACTIONS,
+    *SERVER_ACTIONS,
 )
 
 
@@ -72,5 +77,8 @@ __all__ = [
     "INSPECT_ACTIONS",
     "LOOKUP_ACTIONS",
     "SANITIZE_ACTIONS",
+    "SERVER_ACTIONS",
     "VALIDATE_ACTIONS",
 ]
+
+

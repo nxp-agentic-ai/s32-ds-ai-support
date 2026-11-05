@@ -1,10 +1,12 @@
-# Install all sub-packages as editable installs.
-# This registers their entry-points in the Python environment so that
-# mcp_gateway can discover servers dynamically via importlib.metadata.
--e packages/mcp_shared
--e packages/mcp_gateway
--e packages/mcp_knowledge
--e packages/mcp_freemaster
+# Must stay inside the range required by the tool packages (>=2.0.0,<3)
+# and match "tag" in [[tool.nxp-mcp.external]] in pyproject.toml.
+nxp-mcp-shared @ https://github.com/nxp-agentic-ai/mcp-core/releases/download/v2.0.0/nxp_mcp_shared-2.0.0-py3-none-any.whl
+
+# Optional (mcp-core): gateway mode and kb_search. Uncomment to enable.
+# nxp-mcp-gateway @ https://github.com/nxp-agentic-ai/mcp-core/releases/download/v2.0.0/nxp_mcp_gateway-2.0.0-py3-none-any.whl
+# nxp-mcp-knowledge @ https://github.com/nxp-agentic-ai/mcp-core/releases/download/v2.0.0/nxp_mcp_knowledge-2.0.0-py3-none-any.whl
+
+# Tool packages as editable installs (registers their nxp.mcp.servers entry-points).
 -e packages/mcp_compiler
 -e packages/mcp_s32ct
 -e packages/mcp_s32debugger
@@ -13,5 +15,15 @@
 -e packages/mcp_s32sdaf
 -e packages/mcp_s32trace
 
-# Build tools
+# Build tools (scripts/build_modules.py)
 build
+twine
+
+# Test framework
+pytest
+pytest-asyncio
+pytest-html==4.2.0
+
+# Telemetry (run-mcp --telemetry)
+opentelemetry-distro==0.63b1
+opentelemetry-exporter-otlp==1.42.1

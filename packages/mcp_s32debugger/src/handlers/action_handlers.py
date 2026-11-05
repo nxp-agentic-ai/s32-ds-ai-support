@@ -299,6 +299,84 @@ async def control_run_ccs_tcl(params: dict[str, Any], session_manager: S32Debugg
     return await s32debugger.run_ccs_tcl_script(params["tcl_script_path"])
 
 
+# --- Interactive CCS JSON-RPC bridge --------------------------------------
+
+# Default bridge port for the resident CCS session. Chosen to avoid the GDB
+# bridge default (8766) and CCS's own connection-server port (41475).
+_DEFAULT_CCS_BRIDGE_PORT = 8768
+
+
+async def control_start_ccs(params: dict[str, Any], session_manager: S32DebuggerSessionManager | None = None) -> Any:
+    s32debugger = _require_ready_session_manager(session_manager)
+    port = params.get("port", _DEFAULT_CCS_BRIDGE_PORT)
+    _validate_port(port, context="CCS bridge port")
+    message = await s32debugger.start_ccs_bridge(port)
+    status = s32debugger.get_ccs_bridge_status()
+    if message.startswith("Error:") or not status.get("running"):
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "CCS_BRIDGE_START_FAILED",
+            error_details={
+                "message": message,
+                "port": port,
+                **status,
+            },
+        )
+    return {"message": message, **status}
+
+
+async def control_ccs_command(params: dict[str, Any], session_manager: S32DebuggerSessionManager | None = None) -> Any:
+    s32debugger = _require_ready_session_manager(session_manager)
+    command = params["command"]
+
+    # Terminating commands must not go over the bridge: CCS would exit
+    # mid-response and drop the socket. Stop the process directly instead.
+    if command.strip().lower() in frozenset({"exit", "quit", "q"}):
+        message = await s32debugger.stop_ccs_bridge()
+        return {"stopped": True, "message": message}
+
+    if not s32debugger.is_ccs_bridge_running():
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={
+                "message": "No resident CCS bridge is running; call control.start_ccs first",
+            },
+        )
+    port = s32debugger.ccs_bridge_port
+    _validate_port(port, context="CCS bridge port")
+    response = await asyncio.to_thread(_jsonrpc_call, port, "execute", {"command": command}, timeout=30.0)
+    return {"port": port, "response": response}
+
+
+async def control_ccs_transcript(_params: dict[str, Any], session_manager: S32DebuggerSessionManager | None = None) -> Any:
+    s32debugger = _require_ready_session_manager(session_manager)
+    if not s32debugger.is_ccs_bridge_running():
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={
+                "message": "No resident CCS bridge is running; call control.start_ccs first",
+            },
+        )
+    port = s32debugger.ccs_bridge_port
+    _validate_port(port, context="CCS bridge port")
+    response = await asyncio.to_thread(_jsonrpc_call, port, "transcript", {}, timeout=10.0)
+    return {"port": port, "response": response}
+
+
+async def control_stop_ccs(_params: dict[str, Any], session_manager: S32DebuggerSessionManager | None = None) -> Any:
+    s32debugger = _require_ready_session_manager(session_manager)
+    message = await s32debugger.stop_ccs_bridge()
+    return {"message": message}
+
+
+async def inspect_ccs_bridge(_params: dict[str, Any], session_manager: S32DebuggerSessionManager | None = None) -> Any:
+    s32debugger = _require_ready_session_manager(session_manager)
+    return s32debugger.get_ccs_bridge_status()
+
+
+
 # ==========================================================================
 # Active handlers (inspect)
 # ==========================================================================

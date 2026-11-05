@@ -17,7 +17,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32ct
   depends_on: '[s32ct-cli]'
   tags: '[s32ct, headless, configuration-tools, facade, peripherals, code-generation]'
@@ -49,6 +49,23 @@ Do **not** use this skill for:
 - Cross-tool operations combining flags from multiple tools -> use
   `s32ct-cli` (s32ct.configure_cli).
 - Pins / Clocks-only regeneration - use the matching facade.
+
+## Prefer the live session when one is running
+
+This facade is the **headless-CLI fallback**: it spawns the launcher, which can
+take minutes and is unaware of any configuration currently open in the tool.
+When an S32CT instance is reachable over JSON-RPC, the live `periph.*` methods are
+the preferred surface - they act on the open configuration, return computed
+state, and are far faster.
+
+Check `jsonrpc_available` on a `nxp_s32ct_search_actions` response:
+- `true` -> prefer the live methods (`periph.addInstance`, `periph.removeInstance`, `periph.setSetting`, `periph.getSetting`, `periph.listAllComponents`, `periph.listChildren`, `periph.listFunctionalGroups`, `periph.listProblems`, `periph.exportCode`, `periph.resetToDefault`) and follow `s32ct-live-session`
+  for the load / edit / verify / save ordering.
+- `false` -> no instance answered; continue with this facade.
+
+Do not interleave live edits and headless runs on the same project in one
+workflow: the launcher writes files the open session does not know about, so the
+two views can diverge. Pick one mode per task.
 
 ## Available Capabilities
 
@@ -159,3 +176,5 @@ Same as `s32ct-cli`:
 - `s32ct-distributions` - launcher selection.
 - `s32ct-pins-facade`, `s32ct-clocks-facade` - sibling regeneration
   facades sharing `custom_copyright` / `output_path_overrides`.
+- `s32ct-live-session` - drive a running S32CT instance over live JSON-RPC
+  instead of the headless launcher.

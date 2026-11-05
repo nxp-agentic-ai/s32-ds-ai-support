@@ -1,3 +1,5 @@
+
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
 # Unified get_response: cases, decision table, and error handling
 
 Supported cases, validation rules, wrapper-vs-raw decision table, and failure
@@ -61,7 +63,7 @@ Selection logic:
    input; consider raw fallback if available.
 
 Conceptual raw shape:
-`volkano.exe -pw <password> -cmd get_response -uid <UID> -chlg <challenge>
+`volkano -pw <password> -cmd get_response -uid <UID> -chlg <challenge>
 [-key <selector>] [-oid <OID>] [-scheme_id <N>]`. Document for reasoning only;
 do not claim success through it unless a raw-capable tool was actually used.
 

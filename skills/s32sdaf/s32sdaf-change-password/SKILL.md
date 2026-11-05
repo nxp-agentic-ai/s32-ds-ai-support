@@ -1,20 +1,22 @@
 ---
 name: s32sdaf-change-password
-description: Set or update the Volkano smart-card user password for S32SDAF workflows. Covers first-password initialization on a newly initialized smart card and authenticated password updates on an already-provisioned card, validates password inputs and command usage, and guides the agent through a persistent smart-card mutation using volkano.exe.
+description: Set or update the Volkano smart-card user password for S32SDAF workflows. Covers first-password initialization on a newly initialized smart card and authenticated password updates on an already-provisioned card, validates password inputs and command usage, and guides the agent through a persistent smart-card mutation using volkano.
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.0.0"
   product: s32sdaf
   see_also: '[s32sdaf-discovery-and-status, s32sdaf-register-key, s32sdaf-wrap-and-register, s32sdaf-auth-device]'
   tags: '[s32sdaf, volkano, smartcard, password, update-password, credential-management, security]'
 ---
 
+> **Platform note on binary names:** raw command shapes below use the platform-neutral binary names (`volkano`, `volkano_utils`, `gta`). The MCP server automatically resolves the correct on-disk binary for the host OS, so `execute_action(...)` calls never need an OS-specific extension. When invoking the CLIs directly outside the MCP, use whatever binary name your OS ships.
+
 # Set or Update the Smart-Card User Password
 
 Set the first Volkano smart-card user password on a newly initialized card, or
 update an existing password on an already-provisioned card. Both cases use the
-`volkano.exe` command `update_pwd`; the difference is whether `-pw <current
+`volkano` command `update_pwd`; the difference is whether `-pw <current
 password>` is required.
 
 ## When to use
@@ -35,14 +37,14 @@ credentials.
 | Tool | `execute_action(action="find_installation")` | resolve the Volkano install path |
 | Tool | `execute_action(action="discover", params={...})` | optionally confirm card readiness |
 | Tool | `execute_action(action="update_pwd", params={...})` | set/update the smart-card password |
-| Command | `volkano.exe -cmd update_pwd ...` | grounded password init/update command |
+| Command | `volkano -cmd update_pwd ...` | grounded password init/update command |
 
 The S32SDAF MCP server exposes three tools (`status`, `search_actions`,
 `execute_action`). Password init/update is available through
 `execute_action(action="update_pwd", params={"new_password": ...,
 "current_password": ...})`: omit `current_password` for first-password
 initialization, and supply it (passed as `-pw`) when updating an
-already-provisioned card. The wrapper runs the documented `volkano.exe -cmd
+already-provisioned card. The wrapper runs the documented `volkano -cmd
 update_pwd` command. The library API `vlk_update_password(const char* newPwd)`
 mirrors this and requires authentication when a password is already provisioned.
 
@@ -54,8 +56,8 @@ From the S32SDAF knowledge base (`SDAF_User_Guide.pdf`):
 `-new_pwd <new password>`. `-pw` is **not** required for the first password;
 `-pw <current password>` is **mandatory** for subsequent updates.
 
-- First-password init: `volkano.exe -cmd update_pwd -new_pwd vlk1234`
-- Update existing: `volkano.exe -cmd update_pwd -new_pwd 1234 -pw vlk1234`
+- First-password init: `volkano -cmd update_pwd -new_pwd vlk1234`
+- Update existing: `volkano -cmd update_pwd -new_pwd 1234 -pw vlk1234`
 
 Password rules: must not be null; length **4 to 127 characters**.
 
@@ -66,7 +68,7 @@ Password rules: must not be null; length **4 to 127 characters**.
 2. Require an explicit `new_password`; validate length 4..127.
 3. Newly initialized card -> omit `-pw`. Existing password -> require and
    include `-pw <current_password>` (also 4..127).
-4. Run the matching `volkano.exe -cmd update_pwd ...` form.
+4. Run the matching `volkano -cmd update_pwd ...` form.
 5. Inform the user that future authenticated operations must use the new
    password.
 
@@ -83,8 +85,8 @@ Password rules: must not be null; length **4 to 127 characters**.
    initialized card, no user password yet) omits `-pw`. Updating an
    already-provisioned password includes `-pw <current_password>`.
 4. **Execute.**
-   - Init: `volkano.exe -cmd update_pwd -new_pwd <new_password>`
-   - Update: `volkano.exe -cmd update_pwd -new_pwd <new_password> -pw <current_password>`
+   - Init: `volkano -cmd update_pwd -new_pwd <new_password>`
+   - Update: `volkano -cmd update_pwd -new_pwd <new_password> -pw <current_password>`
    Prefer an MCP wrapper if one becomes available instead of ad hoc strings.
 5. **Confirm outcome.** Tell the user future authenticated Volkano operations
    must use the new password; optionally recommend a follow-up authenticated
@@ -119,7 +121,7 @@ responses or transcripts.
 1. Confirm init-vs-update case is correctly identified.
 2. Confirm `new_password` present and 4..127; for updates confirm
    `current_password` present and 4..127.
-3. Confirm the correct `volkano.exe update_pwd` command form is selected.
+3. Confirm the correct `volkano update_pwd` command form is selected.
 4. Execute (or emit) the command.
 5. Pass criterion: the password is set/updated and the user is told the new
    password must be used for future authenticated operations.

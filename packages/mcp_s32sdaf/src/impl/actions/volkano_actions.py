@@ -30,11 +30,13 @@ _VOLKANO_FOLDER = ActionParameter(
     schema={
         "type": "string",
         "description": (
-            "Absolute path to the Volkano installation folder (contains volkano.exe). "
-            "When omitted, the server config installation_path is used, else the newest "
-            "installation under C:/NXP/S32DS*, C:/NXP/S32SDAF*, C:/NXP/SDAF*, or C:/NXP/S32DBG* is auto-discovered."
-
+            "Absolute path to the Volkano installation folder (contains the volkano binary; "
+            "the binary name is resolved per-OS by the server). When omitted, the server config "
+            "installation_path is used, else the newest installation is auto-discovered under the "
+            "platform NXP roots (C:/NXP on Windows; ~/NXP, /opt/nxp, /opt/NXP on Linux; or "
+            "NXP_INSTALL_ROOT on any OS) in S32DS*/S32SDAF*/SDAF*/S32DBG* folders, or on PATH."
         ),
+
     },
 )
 
@@ -67,9 +69,11 @@ FIND_INSTALLATION_ACTION = ActionExecutable(
     contract=ActionContract(
         name="find_installation",
         description=(
-            "Search for Volkano installations under C:/NXP/S32DS*, C:/NXP/S32SDAF*, C:/NXP/SDAF*, and C:/NXP/S32DBG*. "
-
+            "Search for Volkano installations under the platform NXP roots (C:/NXP on Windows; "
+            "~/NXP, /opt/nxp, /opt/NXP on Linux; or NXP_INSTALL_ROOT on any OS) in "
+            "S32DS*/S32SDAF*/SDAF*/S32DBG* folders, and on PATH. "
             "Returns all found installations sorted by version (newest first), each with its "
+
             "volkano_folder path, install root, and detected version, plus a 'recommended' folder. "
             "Call this first if you do not know where Volkano is installed."
         ),
@@ -200,7 +204,8 @@ WRAP_KEY_ACTION = ActionExecutable(
     contract=ActionContract(
         name="wrap_key",
         description=(
-            "Wrap a plain key using the smart card's public wrapping key (volkano_utils.exe -cmd wrap_key). "
+            "Wrap a plain key using the smart card's public wrapping key (volkano_utils -cmd wrap_key). "
+
             "Typical flow: export_wrapkey -> wrap_key -> register_key with the resulting 512-hex wrapped key."
         ),
         params=(
@@ -279,7 +284,8 @@ UPDATE_PWD_ACTION = ActionExecutable(
     contract=ActionContract(
         name="update_pwd",
         description=(
-            "Set or update the smart-card user password (volkano.exe -cmd update_pwd). "
+            "Set or update the smart-card user password (volkano -cmd update_pwd). "
+
             "Provide 'new_password' (4..127 chars). For a first-password initialization on a "
             "newly initialized card, omit 'current_password'. To change an already-provisioned "
             "password, 'current_password' is mandatory and is passed as -pw. After a successful "

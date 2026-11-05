@@ -21,19 +21,28 @@ from nxp.mcp.s32trace.tools.result_normalization import normalize_s32trace_execu
 logger = logging.getLogger(MCP_SERVER_NAME)
 
 SEARCH_ACTIONS_DESCRIPTION = (
-    "Search standardized S32Trace configurator actions by action name and description. "
+    "Discovery aid: look up S32Trace action names and their input schemas when you "
+    "do not already know the exact action_name to pass to execute_action. "
+    "Skip this call if you already know the action name -- call execute_action directly. "
+    "Common action names you can use without discovery: "
+    "analysis.load_trace, analysis.summary, analysis.find_event, analysis.time_between, "
+    "coverage.load, coverage.summary, coverage.uncovered, coverage.hotspots, "
+    "performance.load, performance.summary, performance.hotspots, performance.callgraph, "
+    "timeline.load, timeline.summary, timeline.hotspots, timeline.sequence, "
+    "configurator.list_templates, configurator.create_from_template, "
+    "configurator.configure_sink, configurator.configure_core. "
     "Use limit to control how many matching actions are returned. "
-    "Optionally provide strategy='bm25' (default) or strategy='regex'. "
-    "Returns matching actions together with their input schemas so the selected "
-    "action can be called directly with execute_action."
+    "Optionally provide strategy='bm25' (default) or strategy='regex'."
 )
 
 DEFAULT_SEARCH_RESULTS = 5
 
 EXECUTE_ACTION_DESCRIPTION = (
-    "Execute a standardized S32Trace configurator action. Provide the fully qualified "
-    "action name from search_actions and a params object that matches the returned "
-    "input schema."
+    "Execute a standardized S32Trace action by its action_name and an optional params "
+    "object. You do NOT need to call search_actions first -- if you already know the "
+    "action_name (e.g. 'analysis.load_trace', 'coverage.load', 'performance.load', "
+    "'timeline.load') call this tool directly. Use search_actions only when you need "
+    "to discover an unfamiliar action name or inspect its parameter schema."
 )
 
 
@@ -55,7 +64,8 @@ def register_s32trace_search_tools(server, config, install_ctx: dict) -> None:
         logger.warning(
             "No S32DS install with S32Trace configurator found (reason=%s). "
             "Set s32trace.settings.installation_path in the YAML, or install "
-            "S32DS under one of the standard scan roots (e.g. C:/NXP/S32DS.x.y.z).",
+            "S32DS under a standard scan root "
+            "(Windows: C:/NXP/S32DS.<x.y.z>, Linux: /opt/NXP/S32DS.<x.y.z>).",
             reason,
         )
 
@@ -101,5 +111,6 @@ def register_s32trace_search_tools(server, config, install_ctx: dict) -> None:
             component_logger=logger,
             result_normalizer=normalize_s32trace_execution_result,
             session_manager=session_manager,
+            server_name=MCP_SERVER_NAME,
         )
         return exec_outcome.to_response()

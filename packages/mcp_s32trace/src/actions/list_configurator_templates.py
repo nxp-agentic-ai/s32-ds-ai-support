@@ -33,7 +33,7 @@ LIST_CONFIGURATOR_TEMPLATES_ACTION = ActionExecutable(
                     "type": "string",
                     "description": (
                         "Absolute path to the S32 Design Studio installation root "
-                        "(e.g. C:/NXP/S32DS.3.6.9 or /usr/local/NXP/S32DS.3.6.9). "
+                        "(e.g. C:/NXP/S32DS.3.6.9 on Windows or /opt/NXP/S32DS.3.6.9 on Linux). "
                         "Optional -- when omitted the server uses the path resolved at "
                         "startup from the YAML config or from auto-discovery."
                     ),

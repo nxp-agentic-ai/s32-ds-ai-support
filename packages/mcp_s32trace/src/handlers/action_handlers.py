@@ -69,9 +69,18 @@ from nxp.mcp.s32trace.impl.configurator import (
     configure_sink as _configure_sink,
     configure_core as _configure_core,
     configure_soc_module as _configure_soc_module,
+    ConfiguratorValidationError,
 )
 
 _HANDLER_ERROR_CODE = -32002
+
+
+def _validation_err(exc: ConfiguratorValidationError) -> ActionExecutionError:
+    return ActionExecutionError(
+        _HANDLER_ERROR_CODE,
+        "INVALID_PARAMS",
+        error_details={"message": str(exc), "kind": exc.kind, "name": exc.name, "valid": exc.valid},
+    )
 
 
 @dataclass(frozen=True)
@@ -219,6 +228,12 @@ async def set_target_access(
             config_path=params["config_path"],
             settings=params["settings"],
         )
+    except ValueError as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "INVALID_PARAMS",
+            error_details={"message": str(exc)},
+        ) from exc
     except Exception as exc:
         raise ActionExecutionError(
             _HANDLER_ERROR_CODE,
@@ -258,12 +273,10 @@ async def configure_data_streams(
             trace_location=params["trace_location"],
             continuous_collection=params.get("continuous_collection"),
         )
+    except ConfiguratorValidationError as exc:
+        raise _validation_err(exc) from exc
     except Exception as exc:
-        raise ActionExecutionError(
-            _HANDLER_ERROR_CODE,
-            "ACTION_FAILED",
-            error_details={"message": str(exc)},
-        ) from exc
+        raise ActionExecutionError(_HANDLER_ERROR_CODE, "ACTION_FAILED", error_details={"message": str(exc)}) from exc
 
 
 async def configure_sink(
@@ -276,12 +289,10 @@ async def configure_sink(
             sink_name=params["sink_name"],
             settings=params["settings"],
         )
+    except ConfiguratorValidationError as exc:
+        raise _validation_err(exc) from exc
     except Exception as exc:
-        raise ActionExecutionError(
-            _HANDLER_ERROR_CODE,
-            "ACTION_FAILED",
-            error_details={"message": str(exc)},
-        ) from exc
+        raise ActionExecutionError(_HANDLER_ERROR_CODE, "ACTION_FAILED", error_details={"message": str(exc)}) from exc
 
 
 async def configure_core(
@@ -294,12 +305,10 @@ async def configure_core(
             core_name=params["core_name"],
             settings=params["settings"],
         )
+    except ConfiguratorValidationError as exc:
+        raise _validation_err(exc) from exc
     except Exception as exc:
-        raise ActionExecutionError(
-            _HANDLER_ERROR_CODE,
-            "ACTION_FAILED",
-            error_details={"message": str(exc)},
-        ) from exc
+        raise ActionExecutionError(_HANDLER_ERROR_CODE, "ACTION_FAILED", error_details={"message": str(exc)}) from exc
 
 
 async def configure_soc_module(
@@ -312,12 +321,10 @@ async def configure_soc_module(
             module_name=params["module_name"],
             settings=params["settings"],
         )
+    except ConfiguratorValidationError as exc:
+        raise _validation_err(exc) from exc
     except Exception as exc:
-        raise ActionExecutionError(
-            _HANDLER_ERROR_CODE,
-            "ACTION_FAILED",
-            error_details={"message": str(exc)},
-        ) from exc
+        raise ActionExecutionError(_HANDLER_ERROR_CODE, "ACTION_FAILED", error_details={"message": str(exc)}) from exc
 
 
 # ---------------------------------------------------------------------------

@@ -37,10 +37,14 @@ SET_TARGET_ACCESS_ACTION = ActionExecutable(
                     "type": "object",
                     "description": (
                         "Target Access settings to apply. All keys are optional. "
-                        "Supported keys: server_address (str), server_port (str), "
+                        "Supported keys: "
+                        "server_address (str, must be a valid IPv4/IPv6 address or hostname), "
+                        "server_port (int or numeric str, must be in range 0-65535), "
                         "launch_name (str), target_access_method (str), "
                         "reset_before_config (bool), sync_server_port (bool), "
-                        "enable_user_code (bool), endianness (str)."
+                        "enable_user_code (bool), endianness (str). "
+                        "Validation errors for server_address or server_port are returned "
+                        "as INVALID_PARAMS."
                     ),
                 },
             ),

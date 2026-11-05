@@ -18,12 +18,21 @@
   captures an empty result -> likely output-capture mismatch; inspect whether
   the command prints via `display` / `puts` before changing target init or
   chain assumptions
+- generic `{s32cc dap}` discovery fails with a "Bus error" at
+  `display ccs::get_target_info` (the chain built, but the first checkpoint
+  faulted) -> the generic chain itself needs the DAP-v6 variant. Restart Level 2
+  from a clean state (re-run `config cc` -> `ccs::config_init_action ...` ->
+  `ccs::config_chain {s32cc dapv6}`) within the same CCS run and retry
+  `display ccs::get_target_info`. This is a fresh Level 2 configuration, not a
+  live re-tune of the failed `dap` chain, and it is distinct from the
+  family-chain Bus error below
 - family chain build fails with `<part>: Bus error` (generic discovery already
   succeeded) -> likely wrong DAP variant on the family chain; the family used
-  `dap` but is an RTU-based / DAP-v6 part (e.g. S32N/s32nz) that requires
+  `dap` but is an DAP-v6 part (e.g. S32N/s32nz) that requires
   `dapv6`. Confirm the exact chain token in the family init-script header
   (`knowledge/s32debugger/tcl_scripts/<family>_init*.tcl`, chunk_index 0) and
   retry with `ccs::config_chain {<family> dapv6}`
+
 - a per-core op (`ccs::stop_core` / `run_core` / `read_mem` / `write_mem` /
   `config_template` / `core_run_mode`) fails with `Unimplemented` or
   `Invalid parameter` while chain-level queries (`ccs::all_run_mode`) succeed ->
@@ -39,7 +48,11 @@
 
 - GDB failed + CCS generic discovery succeeds -> lower generic path is healthy;
   likely issue moves upward to GDB/session/configuration or deeper attach logic
-- GDB failed + CCS generic discovery fails -> likely lower-layer issue
+- GDB failed + CCS generic discovery fails -> likely lower-layer issue, UNLESS
+  the failure is a "Bus error" at `display ccs::get_target_info` on the
+  `{s32cc dap}` chain: that is a generic-chain DAP-variant mismatch, so restart
+  Level 2 and retry with `{s32cc dapv6}` before concluding a lower-layer issue
+
 - GDB failed + generic discovery succeeds + family sanity succeeds -> lower
   path and known family chain are healthy; likely issue is above that layer
 - GDB failed + generic discovery succeeds + family sanity fails -> likely issue

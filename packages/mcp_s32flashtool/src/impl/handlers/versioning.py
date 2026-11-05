@@ -48,7 +48,7 @@ _logger = logging.getLogger(MCP_SERVER_NAME)
 
 # The S32 Flash Tool release this MCP server was built and validated against.
 # Bump this constant when the server is re-validated against a new tool release.
-TARGET_TOOL_VERSION = "2.4.3"
+TARGET_TOOL_VERSION = "2.4.4"
 
 # Validate TARGET_TOOL_VERSION at import time so a malformed constant fails fast
 # rather than silently degrading every comparison to UNKNOWN at runtime.

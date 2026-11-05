@@ -21,10 +21,11 @@ def register_status_tool(server, config, install_ctx: dict) -> None:
     @server.tool(
         name="status",
         description=(
-            "S32Trace MCP server smoke test. Returns the server name, the resolved "
-            "S32DS installation path, selection reason, and discovered install count "
-            "so you can verify the server is reachable and that its YAML config was "
-            "loaded correctly."
+            "Optional diagnostic tool. Returns the server name, resolved S32DS "
+            "installation path, and discovered install count. "
+            "Do NOT call this before analysis, coverage, performance, or timeline "
+            "actions -- it is not a prerequisite. Call it only when troubleshooting "
+            "a server connectivity or installation-path problem."
         ),
     )
     def status() -> dict:
@@ -60,7 +61,8 @@ def register_status_tool(server, config, install_ctx: dict) -> None:
             result["warning"] = (
                 "No S32DS install with S32Trace configurator found. "
                 "Set s32trace.settings.installation_path in the YAML, or install "
-                "S32DS under one of the standard scan roots (e.g. C:/NXP/S32DS.x.y.z)."
+                "S32DS under a standard scan root "
+                "(Windows: C:/NXP/S32DS.<x.y.z>, Linux: /opt/NXP/S32DS.<x.y.z>)."
             )
 
         return result
