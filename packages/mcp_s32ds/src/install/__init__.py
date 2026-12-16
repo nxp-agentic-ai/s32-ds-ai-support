@@ -20,15 +20,12 @@ installation.
 """
 
 from nxp.mcp.shared.detect import register_detector
-from nxp.mcp.shared.install import INSTALL_PROVIDERS
 
 from .detectors import S32DS_DETECTOR
 from .p2_providers import UPDATE_SITE_COMPONENT, S32dsP2Provider
 from .s32ds_provider import S32dsProvider
 
 register_detector(S32DS_DETECTOR, replace=True)
-for _provider in (S32dsProvider(), S32dsP2Provider()):
-    INSTALL_PROVIDERS.register(_provider, replace=True)
 
 __all__ = ["S32DS_DETECTOR", "S32dsProvider", "S32dsP2Provider", "UPDATE_SITE_COMPONENT"]
 

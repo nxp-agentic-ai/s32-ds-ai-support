@@ -54,6 +54,12 @@ from .performance_function import PERFORMANCE_FUNCTION_ACTION
 from .performance_hotspots import PERFORMANCE_HOTSPOTS_ACTION
 from .performance_callgraph import PERFORMANCE_CALLGRAPH_ACTION
 from .performance_get_source import PERFORMANCE_GET_SOURCE_ACTION
+from .capture_start import CAPTURE_START_ACTION
+from .capture_stop import CAPTURE_STOP_ACTION
+from .capture_probe import CAPTURE_PROBE_ACTION
+from .capture_decode import CAPTURE_DECODE_ACTION
+from .capture_status import CAPTURE_STATUS_ACTION
+
 
 
 ACTIONS = (
@@ -95,7 +101,13 @@ ACTIONS = (
     PERFORMANCE_HOTSPOTS_ACTION,
     PERFORMANCE_CALLGRAPH_ACTION,
     PERFORMANCE_GET_SOURCE_ACTION,
+    CAPTURE_START_ACTION,
+    CAPTURE_STOP_ACTION,
+    CAPTURE_PROBE_ACTION,
+    CAPTURE_DECODE_ACTION,
+    CAPTURE_STATUS_ACTION,
 )
+
 
 
 __all__ = ["ACTIONS"]

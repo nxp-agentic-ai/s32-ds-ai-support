@@ -25,6 +25,10 @@ from .gui_launch_actions import GUI_LAUNCH_ACTIONS
 from .cli_get_version import CLI_GET_VERSION_ACTION
 from .mcp_get_version import GET_MCP_VERSION_ACTION
 
+from nxp.mcp.shared.install import build_install_actions
+
+from ...install import S32FlashToolStandaloneProvider
+
 STATIC_ACTIONS = (
     CLI_EXECUTE_ACTION,
     CLI_BUILD_PING_ACTION,
@@ -43,6 +47,6 @@ STATIC_ACTIONS = (
     CLI_GET_VERSION_ACTION,
     GET_MCP_VERSION_ACTION,
     *GUI_LAUNCH_ACTIONS,
-)
+) + build_install_actions(S32FlashToolStandaloneProvider)
 
 __all__ = ["STATIC_ACTIONS"]

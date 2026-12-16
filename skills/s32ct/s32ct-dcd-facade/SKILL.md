@@ -14,7 +14,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-cli]'
   tags: '[s32ct, headless, configuration-tools, facade, dcd, code-generation]'
@@ -43,6 +43,21 @@ Do **not** use this skill for:
 - Cross-tool operations combining flags from multiple tools -> use
   `s32ct-cli` (s32ct.configure_cli).
 - QuadSPI / IVT binary handling - use the matching facade.
+
+## Prefer the live session when one is running
+
+This facade is the **headless-CLI fallback**: it spawns the launcher, which can
+take minutes and does not see the configuration open in the tool. When an S32CT
+instance is reachable over JSON-RPC, the live `dcd.*` methods are the preferred
+surface; they also edit the command list, which this facade cannot.
+
+Check `jsonrpc_available` on a `nxp_s32ct_search_actions` response:
+- `true` and `dcd.*` actions listed -> use `s32ct-dcd-live` (`dcd.getImage`,
+  `dcd.listCommands`, `dcd.addCommand`, `dcd.importBinary`, `dcd.validate`,
+  `dcd.exportImage`, ...).
+- `false` -> no instance answered; continue with this facade.
+
+Do not mix live edits and headless runs on the same project in one task.
 
 ## Available Capabilities
 
@@ -143,5 +158,6 @@ Same as `s32ct-cli`:
 - `s32ct-distributions` - launcher selection.
 - `s32ct-ivt-facade`, `s32ct-quadspi-facade` - related binary-import tool
   facades.
+- `s32ct-dcd-live` - the same tool (DCD, DCF and DCA) over live JSON-RPC.
 
 

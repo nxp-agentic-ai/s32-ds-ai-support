@@ -13,6 +13,41 @@ Classify by the shallowest unproven layer:
 
 Do not spend time on higher layers when a lower layer is still unproven.
 
+## Taxonomy suggestion loop
+
+The MCP server ships an error taxonomy: 48 entries in five prefixes (NET,
+INIT, ORD, ENV, SES). `inspect.diagnose_error` classifies a failure against
+it. The action is read-only and needs no installation path.
+
+Inputs, in order of strength:
+1. `error_id` - an ID or name, for example from `error.details.taxonomy_hint`
+   (score 1.0)
+2. `error_text` - matched against verified or provisional regex patterns (0.6)
+3. `error_label` - the `error.message` label, for example GDB_BUSY (0.25)
+4. `action_name` - the failed action (0.15)
+
+A match needs a score of at least 0.4 and a lead of at least 0.1 over the
+next candidate. Otherwise the response is `ambiguous=true` with the tied
+candidates, or `matched=false` with the triage steps and a fingerprint.
+`category` restricts matching to one prefix.
+
+Response fields to act on:
+- `entry.feasibility` + `agent_policy` - what the agent may and must not do
+- `checks` - read-only steps with `look_for`, `if_true` and `if_false`
+- `next_actions` - ordered steps; `ask_user_first` and `confirm_when` gate
+  confirmation
+- `success_criteria` - what must be true before declaring recovery
+- `if_still_failing` - `diagnose_next` IDs and/or a skill to load
+- `missing_params` - step parameters the agent must fill from context
+- `attempt` / `max_attempts` / `stop_recovery` / `escalation` - the recovery
+  budget (1 initial diagnosis + 2 re-diagnose rounds)
+- `fingerprint` - a stable 12-hex ID of the normalized error text; report it
+  for unmatched errors
+
+The `taxonomy_hint` on error responses is attached only when an error-text
+pattern matches. A missing hint does not mean the error is unknown: call
+`inspect.diagnose_error` with the label and the action name anyway.
+
 ## CCS-first observational rule
 
 If the request is observational only, and no interactive session is already
@@ -76,7 +111,10 @@ Required recovery order:
 
 ## Standard recovery sequence
 
-1. stop the current debugger session cleanly
+0. call `inspect.diagnose_error` and prefer its entry-specific steps over this
+   generic sequence when it matches
+1. stop the current debugger session cleanly (stopping the last GDB client also
+   stops GTA - ask the user first when GTA may be shared)
 2. confirm target core and GDB variant
 3. rediscover or confirm the intended template
 4. regenerate the config with `generate.gdb_config_file` (REST bridge embedded)

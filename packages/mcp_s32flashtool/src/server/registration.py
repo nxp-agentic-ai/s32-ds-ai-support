@@ -9,13 +9,13 @@
 # license terms, then you may not retain, install, activate or otherwise
 # use the software.
 
-from nxp.mcp.s32flashtool.impl.s32flashtool_search_tools import register_s32flashtool_search_tools
+from nxp.mcp.s32flashtool.impl.s32flashtool_action_tools import register_s32flashtool_action_tools
 from nxp.mcp.s32flashtool.impl.s32flashtool_resources import register_s32flashtool_resources
 from nxp.mcp.s32flashtool.impl.s32flashtool_prompts import register_s32flashtool_prompts
 
 
 def register_tools(server, config) -> None:
-    register_s32flashtool_search_tools(server, config)
+    register_s32flashtool_action_tools(server, config)
 
 
 def register_resources(server, config) -> None:

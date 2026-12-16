@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from nxp.mcp.shared.action import ActionExecutionError
@@ -24,9 +25,13 @@ from nxp.mcp.s32flashtool.impl.handlers._common import (
     INVALID_PARAMS_CODE,
     effective_sft_folder,
 )
+from nxp.mcp.s32flashtool.metadata.server import MCP_SERVER_NAME
+
 
 __all__ = ["local_api_command_handler"]
 
+
+logger = logging.getLogger(MCP_SERVER_NAME)
 
 async def local_api_command_handler(
     params: dict[str, Any],
@@ -96,6 +101,15 @@ async def local_api_command_handler(
     result = client.launch_gui(host=host, port=port)
 
     ok = result.get("status") == "ok"
+
+    # A (re)launch changes what the GUI exposes over its RPC port (a freshly
+    # started instance may expose different/updated dynamic actions than
+    # whatever was cached before). Invalidate any cached catalog for this
+    # port so the next search_actions/execute_action call rebuilds it instead
+    # of serving a stale entry.
+    if ok and session_manager is not None:
+        session_manager.invalidate_cached_catalog(port)
+
     return {
         "status": 0 if ok else 1,
         "status_text": "OK" if ok else "ERROR",

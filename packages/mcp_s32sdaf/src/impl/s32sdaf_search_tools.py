@@ -27,7 +27,7 @@ the MCP:
 import logging
 from typing import Any, Optional
 
-from nxp.mcp.shared import ActionCatalog, execute_action, search_actions
+from nxp.mcp.shared import ActionCatalog, execute_action, record_current_span_payload_sizes, search_actions
 from nxp.mcp.s32sdaf.impl.actions import STATIC_ACTIONS
 from nxp.mcp.s32sdaf.impl.handlers.action_handlers import S32SdafSessionManager
 from nxp.mcp.s32sdaf.impl.result_normalization import normalize_s32sdaf_execution_result
@@ -98,7 +98,12 @@ def register_s32sdaf_search_tools(server, config) -> None:
             limit=normalized_limit,
             strategy=strategy,
         )
-        return search_outcome.to_response()
+        response = search_outcome.to_response()
+        record_current_span_payload_sizes(
+            request={"query": query, "limit": limit, "strategy": strategy},
+            response=response,
+        )
+        return response
 
     @mcp.tool(
         name="execute_action",

@@ -284,7 +284,7 @@ def _goose_write(path: Path, name: str, server: StdioMCPServer) -> None:
     extensions[ext_id] = {
         "enabled": True,
         "type": "stdio",
-        "name": name,
+        "name": ext_id,
         "cmd": server.command,
         "args": list(server.args),
         "timeout": 300,

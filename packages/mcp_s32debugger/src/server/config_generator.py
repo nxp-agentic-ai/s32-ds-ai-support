@@ -596,7 +596,7 @@ class S32DebuggerConfigGenerator:
             elif output_name:
                 return (
                     f"Error: Config file already exists at {final_path}. "
-                    "Provide a different output_name or pass overwrite=True."
+                    "Provide a different output_name or pass overwrite=true."
                 )
             else:
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S")

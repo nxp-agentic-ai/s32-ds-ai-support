@@ -17,8 +17,13 @@ Use the method metadata returned by the action catalog as the primary source for
 - user reporting guidance
 - validation hints
 
+### Conditional payload fields
+- `secureTargetPath`: Include `secureTargetPath` in the RPC payload only when the user 
+  indicates (explicitly or by clear implication) that a secure target processor is being 
+  used, or when the user provides a secure target path. Omit the field entirely otherwise.
+
 ## Operation-specific caveats
 - Programming flash is destructive.
-- For `FLASH`, initialization is typically required before the final action.
+- For `FLASH` and `EEPROM (RCON)`, initialization is typically required before the final action.
 - Do not claim programming completed only because the final GUI action returned successfully.
 - If the GUI operation is aborted, treat flash contents as indeterminate until validated.

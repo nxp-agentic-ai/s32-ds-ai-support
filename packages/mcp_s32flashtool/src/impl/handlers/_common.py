@@ -48,25 +48,54 @@ class S32FlashToolSessionManager:
     It also caches the action catalog built by ``search_actions`` so that
     ``execute_action`` can reuse it without rebuilding. The cache is keyed by the
     GUI RPC port (``None`` for the CLI-only / no-GUI case) since the set of
-    discovered dynamic actions depends on the port.
+    discovered dynamic actions depends on the port. Each cached entry also
+    remembers the ``source_id`` it was built for (if any) so a lookup made with
+    a different ``source_id`` is treated as a miss and forces a rebuild.
     """
 
     sft_folder: Optional[str] = None
     gui_port: Optional[int] = None
-    # Catalog cache keyed by port. Values are (catalog, dynamic_actions_error)
-    # tuples as returned by the tool's ``_build_catalog`` helper. Excluded from
-    # equality/repr so the session manager stays comparable/printable.
+    # Catalog cache keyed by port. Values are (catalog, dynamic_actions_error,
+    # source_id) tuples as returned by / fed into the tool's ``_build_catalog``
+    # helper. Excluded from equality/repr so the session manager stays
+    # comparable/printable.
     _catalog_cache: dict = field(default_factory=dict, repr=False, compare=False)
 
     def get_cached_catalog(self, port: Optional[int]):
-        """Return the cached (catalog, dynamic_actions_error) tuple, if any."""
+        """Return the cached ``(catalog, dynamic_actions_error)`` tuple, if any.
 
-        return self._catalog_cache.get(port)
+        Returns ``None`` on a cache miss for ``port``.
+        """
 
-    def set_cached_catalog(self, port: Optional[int], catalog, dynamic_actions_error: bool) -> None:
+        entry = self._catalog_cache.get(port)
+        if entry is None:
+            return None
+        catalog, dynamic_actions_error, catalog_source_id = entry
+        
+        return catalog, dynamic_actions_error, catalog_source_id
+
+    def set_cached_catalog(
+        self,
+        port: Optional[int],
+        catalog,
+        dynamic_actions_error: bool,
+        source_id: Optional[str] = None,
+    ) -> None:
         """Store the built catalog for ``port`` so it can be reused later."""
 
-        self._catalog_cache[port] = (catalog, dynamic_actions_error)
+        self._catalog_cache[port] = (catalog, dynamic_actions_error, source_id)
+
+    def invalidate_cached_catalog(self, port: Optional[int] = None) -> None:
+        """Force the cached catalog to be rebuilt on the next lookup.
+
+        When ``port`` is given, only that port's cached entry is dropped.
+        When ``port`` is ``None``, every cached entry is cleared.
+        """
+
+        if port is None: # clear all, intentionally
+            self._catalog_cache.clear()
+        else:
+            self._catalog_cache.pop(port, None)
 
 
 def effective_sft_folder(

@@ -25,6 +25,7 @@ class GdbClient:
     config_file: Optional[str] = None
 
     role: Optional[str] = None
+    soc_name: Optional[str] = None
     core_name: Optional[str] = None
     core_id: Optional[int] = None
     cluster_id: Optional[str] = None
@@ -224,6 +225,7 @@ class GdbClient:
         return {
             "gdb_client_session_id": self.session_id,
             "role": self.role,
+            "soc_name": self.soc_name,
             "core_name": self.core_name,
             "core_id": self.core_id,
             "cluster_id": self.cluster_id,

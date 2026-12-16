@@ -32,6 +32,9 @@ Rules:
 * JSON-RPC errors are mapped onto the shared error envelope. If server mode
   turns out to be unavailable (method missing on an older install, session
   lost), the action falls back to the CLI.
+* A call that gets no answer within the session's call_timeout_s is NOT a
+  fallback case: S32CT is still working on it, so starting the same action on
+  the CLI would run it twice. It is reported as a non-retryable ACTION_TIMEOUT.
 """
 
 from __future__ import annotations
@@ -42,8 +45,9 @@ from pathlib import Path
 from typing import Any, Optional
 
 from nxp.mcp.shared.action import ActionExecutionError, errors
+from nxp.mcp.shared.action.synthesis import call_timeout_error
 
-from nxp.mcp.s32ct.client.rpc_client import RpcError
+from nxp.mcp.s32ct.client.rpc_client import RpcError, RpcTimeoutError
 from nxp.mcp.s32ct.metadata.server import MCP_SERVER_NAME
 from nxp.mcp.s32ct.session import ServerMode, SessionError
 
@@ -272,11 +276,18 @@ def call_live(session: Any, method: str, **params: Any) -> Any:
     """Call *method* on the session, translating failures.
 
     Raises LiveUnavailable when the CLI should take over, or a mapped
-    ActionExecutionError for a real error reported by S32CT.
+    ActionExecutionError for a real error reported by S32CT. A per-call
+    timeout is mapped to a non-retryable ACTION_TIMEOUT instead of
+    LiveUnavailable: S32CT may still complete the call, so running the same
+    action on the CLI as well would execute it twice.
     """
 
     try:
         return session.call(method, **params)
+    except RpcTimeoutError as exc:
+        # Must come before the OSError branch below (RpcTimeoutError is a
+        # TimeoutError, hence an OSError).
+        raise call_timeout_error(exc, method) from exc
     except RpcError as exc:
         if exc.code in _FALLBACK_RPC_CODES:
             raise LiveUnavailable(f"{method}: {exc.message}") from exc

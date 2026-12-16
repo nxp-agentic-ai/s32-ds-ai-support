@@ -17,7 +17,12 @@ Use the method metadata returned by the action catalog as the primary source for
 - completion semantics
 - user reporting guidance
 
+### Conditional payload fields
+- `secureTargetPath`: Include `secureTargetPath` in the RPC payload only when the user 
+  indicates (explicitly or by clear implication) that a secure target processor is being 
+  used, or when the user provides a secure target path. Omit the field entirely otherwise.
+
 ## Operation-specific caveats
-- For `FLASH`, initialization is typically required before the final action.
+- For `FLASH` and `EEPROM (RCON)`, initialization is typically required before the final action.
 - Do not claim the read completed only because the final GUI action returned successfully.
 - For read-to-file, do not claim the output file is complete or authoritative until the GUI reports completion.

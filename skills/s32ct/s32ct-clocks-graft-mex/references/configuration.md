@@ -42,3 +42,13 @@ Enumerate legal `id` values on this package with
 `name` is a Clocks-tool output id. Each entry adds a `<struct>` to
 `McuClockSettingConfig_0/McuClockReferencePoint`; drivers then re-point
 their `*ClockRef` at the new entry.
+
+Constraints enforced by `scripts/add_clock_point.py` (exit `2`, nothing
+written, on any violation):
+
+- `name` and `select` are plain identifiers: letters, digits and `_`,
+  not starting with a digit (e.g. `LPUART_CLK`, `AIPS_SLOW_CLK`).
+- The input is a well-formed `.mex` (`<configuration>` root) and the
+  output path ends in `.mex`.
+- The edited document must equal the input plus exactly the requested
+  entries; a name that already exists is skipped, not duplicated.

@@ -1,0 +1,2443 @@
+# S32Debugger MCP error taxonomy - single source of truth.
+#
+# Prefix | Category                                    | category value
+# NET    | Networking / connectivity                   | networking
+# INIT   | Target initialization                       | initialization
+# ORD    | Process start ordering / lifecycle          | ordering
+# ENV    | Environment / installation / missing files  | environment
+# SES    | Live session / bridge interaction           | session
+#
+# Rules (enforced by server/error_taxonomy.py validate() and the unit tests):
+# - IDs are <PREFIX>-<NN>. They are never renumbered and never reused.
+# - Merged or split entries are deprecated (deprecated: true, replaced_by: [...]).
+# - New entries take the next free number in their category; gaps are allowed.
+# - feasibility: AUTO | GUARDED | DIAGNOSE | NONE.
+# - pattern_status: verified    - text confirmed in MCP source or transcripts
+#                   provisional - expected debugger / GTA wording, not confirmed
+#                   none        - no text signal (error_id / label / action only)
+# - checks are read-only (inspect.* or a transcript action).
+# - next_actions using control.stop_gdb carry ask_user_first or confirm_when,
+#   because stopping the last client also stops a possibly shared GTA (ORD-10).
+# - Placeholders: {gdb_client_id}, {port}, {action_name}. Text in <...> is a
+#   hint the agent must replace; such params are listed in missing_params.
+
+schema_version: 1
+
+shared_text:
+  last_client_gta: &last_client_gta "this is the last registered GDB client and GTA may be shared with another debugger session (stopping the last client also stops GTA, see ORD-10)"
+
+triage:
+  - order: 1
+    kind: mcp_action
+    action: inspect.installation_path
+    purpose: confirm an installation path is configured (most other inspect actions require it)
+  - order: 2
+    kind: mcp_action
+    action: inspect.gdb_client_status
+    params: {gdb_client_id: "{gdb_client_id}"}
+    purpose: confirm whether the GDB session is still alive
+  - order: 3
+    kind: mcp_action
+    action: inspect.debug_processes
+    purpose: detect leftover or competing GDB / GTA / CCS processes
+  - order: 4
+    kind: user
+    purpose: "IP probe only: check probe reachability and telnet 'who' occupancy"
+  - order: 5
+    kind: skill
+    skill: s32debugger-ccs-run-tcl-script
+    purpose: CCS generic discovery (layer L1)
+  - order: 6
+    kind: skill
+    skill: s32debugger-error-resolution
+    purpose: layered diagnosis from the shallowest unproven layer
+
+entries:
+
+  # ==========================================================================
+  # NET - Networking / connectivity
+  # ==========================================================================
+
+  - id: NET-01
+    name: probe_unreachable
+    category: networking
+    title: IP probe not reachable
+    since: "2.1.0"
+    layer: L0
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: provisional
+    match:
+      actions: [control.start_gdb, control.run_ccs_tcl, control.start_ccs, control.ccs_command]
+      patterns:
+        - '\bunable to connect\b'
+        - '(?:probe|host)\s+(?:is\s+)?(?:not\s+reachable|unreachable)'
+        - '\bno route to host\b'
+        - '\bconnect(?:ion)?\s+timed\s+out\b'
+    detection_signal:
+      - "last_connect_error contains 'timed out' / 'unable to connect' (debugger output, wording provisional)"
+      - "CCS 'config cc' to the probe fails"
+    root_causes:
+      - wrong probe_ip in the generated config
+      - network, VPN or firewall blocks the probe
+      - probe powered off or cable disconnected
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: last_connect_error mentions the probe with 'timed out' or 'unable to connect'
+        if_true: the host cannot reach the probe -> C2
+        if_false: re-diagnose with the exact connect error text
+      - id: C2
+        kind: user
+        description: "IP probe only: ask the user whether the probe answers ping and whether probe_ip in the generated config is correct"
+      - id: C3
+        kind: skill
+        skill: s32debugger-ccs-run-tcl-script
+        look_for: "CCS 'config cc' to the probe succeeds"
+        if_true: probe is reachable -> diagnose NET-02 or INIT-05
+        if_false: probe is still unreachable -> report to the user
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: restore probe connectivity
+        description: Ask the user to check probe power, Ethernet / USB cable, VPN and firewall, and to confirm the probe IP address
+      - order: 2
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {probe_ip: "<correct probe_ip>", port: "<bridge_port>"}
+        purpose: only if probe_ip was wrong - regenerate the config with the correct address (same soc_family / script_type / template_name)
+    success_criteria: "CCS 'config cc' to the probe succeeds and control.start_gdb no longer reports a connect timeout"
+    if_still_failing:
+      diagnose_next: [NET-02, INIT-05]
+      skill: s32debugger-error-resolution
+
+  - id: NET-02
+    name: probe_occupied
+    category: networking
+    title: Probe owned by another CCS client
+    since: "2.1.0"
+    layer: L0
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: true
+    blocking: true
+    pattern_status: provisional
+    match:
+      actions: [control.start_gdb, control.start_ccs, control.run_ccs_tcl]
+      patterns:
+        - 'probe\s+(?:is\s+)?(?:already\s+)?(?:in\s+use|busy|occupied|locked\s+by)'
+        - 'already\s+connected\s+to\s+(?:another|a\s+different)\s+(?:client|host|session)'
+    detection_signal:
+      - "telnet 'who' on the probe lists a ccs process from another host or session"
+      - connect fails while the probe is reachable
+    root_causes:
+      - another S32DS / CCS / GDB session holds the probe
+      - a previous run on this host did not release the probe
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: GDB / GTA / CCS processes on this host that are not part of the current session
+        if_true: a local process holds the probe -> next_actions 1-2
+        if_false: -> C2
+      - id: C2
+        kind: user
+        description: "IP probe only: ask the user to telnet to the probe and run 'who' to list the clients that hold it"
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_ccs
+        purpose: release the probe if the resident CCS bridge of this MCP session holds it
+        ask_user_first: true
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the local GDB client that still holds the probe
+        ask_user_first: true
+      - order: 3
+        kind: user
+        purpose: release a probe held by an external session
+        description: Ask the user to close the other S32DS / CCS / GDB session that holds the probe; never stop untracked external processes silently
+        ask_user_first: true
+    success_criteria: "the probe accepts a new connection: control.start_gdb or CCS 'config cc' succeeds"
+    if_still_failing:
+      diagnose_next: [NET-01]
+      skill: s32debugger-error-resolution
+
+  - id: NET-03
+    name: gta_not_listening
+    category: networking
+    title: GTA not accepting GDB connections
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: provisional
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+      patterns:
+        - ':\d+:\s*Connection refused'
+        - 'target\s+(?:extended-)?remote[^\n]*Connection refused'
+    detection_signal:
+      - "GDB 'Connection refused' for the gdb_server_port (debugger output, wording provisional)"
+      - inspect.gdb_server reports running=false
+      - GDB exits while connecting
+    root_causes:
+      - GTA not started, crashed or still starting
+      - wrong gdb_server_port in the generated config
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_server
+        look_for: running=false or no pid
+        if_true: GTA is not running -> next_actions (control.start_gdb auto-starts GTA)
+        if_false: -> C2
+      - id: C2
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: last_connect_error shows 'Connection refused' for the gdb_server_port
+        if_true: GTA runs but not on the expected port -> check gdb_server_port in the config
+        if_false: re-diagnose with the exact error text
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clear the failed client registration
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: restart; control.start_gdb auto-starts GTA when it is not running
+    success_criteria: control.start_gdb returns bridge_ready=true, connected=true
+    if_still_failing:
+      diagnose_next: [ORD-01, INIT-01]
+      skill: s32debugger-error-resolution
+
+  - id: NET-04
+    name: bridge_port_not_open
+    category: networking
+    title: GDB JSON-RPC bridge port never opened
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'waiting for the JSON-RPC bridge\s+port \d+ to open'
+    detection_signal:
+      - "control.start_gdb: 'waiting for the JSON-RPC bridge port N to open'"
+    root_causes:
+      - bridge port already bound by a stale GDB / bridge
+      - gdb_bridge import failed inside GDB
+      - GDB exited before the bridge block of the config ran
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=false and last_error set
+        if_true: GDB died early -> diagnose INIT-01
+        if_false: -> C2
+      - id: C2
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: orphaned_processes=true or extra GDB PIDs
+        if_true: a stale process holds the port -> diagnose ORD-06
+        if_false: -> C3
+      - id: C3
+        kind: user
+        description: Ask whether another debugger or IDE session uses port {port}
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clear the failed client registration
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {port: "<free_port>"}
+        purpose: move the bridge to a free port (not {port}); reuse soc_family / script_type / template_name
+      - order: 3
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<new config_file>"}
+        purpose: restart with the new config
+    success_criteria: control.start_gdb returns bridge_ready=true, connected=true
+    if_still_failing:
+      diagnose_next: [INIT-01, ORD-06]
+      skill: s32debugger-error-resolution
+
+  - id: NET-05
+    name: bridge_not_responding
+    category: networking
+    title: Bridge port open but no reply
+    since: "2.1.0"
+    layer: L4
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'waiting for the JSON-RPC bridge on port \d+ to respond'
+    detection_signal:
+      - "control.start_gdb: 'waiting for the JSON-RPC bridge on port N to respond'"
+    root_causes:
+      - GDB main thread still blocked in a long connect or board_init
+      - a foreign process listens on the bridge port
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=true but connected=false
+        if_true: GDB is still busy -> wait and re-check once (next_actions 1)
+        if_false: running=false -> diagnose INIT-01
+      - id: C2
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: another GDB or CCS process that may listen on port {port}
+        if_true: foreign listener -> diagnose NET-06
+        if_false: continue with next_actions
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: wait about 30 s and re-check once; connected=true means the session is usable
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the unresponsive client (it may be in the middle of target init)
+        ask_user_first: true
+      - order: 3
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: restart the client
+        ask_user_first: true
+    success_criteria: inspect.gdb_client_status reports connected=true, or control.start_gdb returns bridge_ready=true
+    if_still_failing:
+      diagnose_next: [INIT-01, NET-06]
+      skill: s32debugger-error-resolution
+
+  - id: NET-06
+    name: stale_bridge_listener
+    category: networking
+    title: Old bridge answers for a new client
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: none
+    notes: No direct signal while defect D2 is open (the GDB bridge port is not checked free before start).
+    match:
+      actions: [control.start_gdb, control.command]
+    detection_signal:
+      - no direct signal (defect D2)
+      - inspect.debug_processes lists more GDB processes than registered clients
+      - the session reports an unexpected PC or ELF
+    root_causes:
+      - the bridge port was not checked free before start, so a stale bridge passed the readiness probe
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: more GDB processes than registered GDB clients
+        if_true: a stale GDB still serves the port -> next_actions
+        if_false: -> C2
+      - id: C2
+        kind: mcp_action
+        action: control.transcript
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: commands from a previous session or a different ELF in the transcript
+        if_true: the bridge belongs to an old client -> next_actions
+        if_false: re-diagnose with the exact symptom
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the client that is bound to the stale bridge
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {port: "<free_port>"}
+        purpose: move the bridge to another free port (not {port})
+      - order: 3
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<new config_file>"}
+        purpose: restart with the new config
+    success_criteria: the restarted client reports the expected ELF / PC and inspect.debug_processes shows one GDB per client
+    if_still_failing:
+      diagnose_next: [ORD-06]
+      skill: s32debugger-error-resolution
+
+  - id: NET-07
+    name: bridge_connection_lost
+    category: networking
+    title: Bridge socket dropped
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.command, control.interrupt, control.transcript, control.ccs_command, control.ccs_transcript]
+      labels: [BRIDGE_REQUEST_FAILED]
+      patterns:
+        - 'JSON-RPC bridge request failed:.*(?:WinError 1005[34]|WinError 10061|Errno (?:32|54|61|104|111)\b|refused|forcibly closed|reset by peer|broken pipe|aborted)'
+        - 'Bridge closed connection'
+        - 'Body read incomplete'
+    detection_signal:
+      - "BRIDGE_REQUEST_FAILED with 'WinError 10054' / 'WinError 10061' (Windows) or 'Errno 104' / 'Errno 111' (Linux)"
+      - "'Bridge closed connection' or 'Connection refused' from the bridge transport"
+    root_causes:
+      - GDB (or the resident CCS bridge) exited or crashed
+      - the bridge was stopped
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=false and last_error set
+        if_true: GDB exited -> diagnose SES-02
+        if_false: -> C2
+      - id: C2
+        kind: mcp_action
+        action: inspect.ccs_bridge
+        look_for: "CCS requests only: running=false"
+        if_true: the resident CCS bridge exited -> next_actions 3
+        if_false: re-diagnose with the exact error text
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clean up the dead client registration
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: restart the GDB session
+      - order: 3
+        kind: mcp_action
+        action: control.start_ccs
+        purpose: only for control.ccs_command / control.ccs_transcript - restart the resident CCS bridge
+    success_criteria: the retried bridge command returns a result without BRIDGE_REQUEST_FAILED
+    if_still_failing:
+      diagnose_next: [SES-02, NET-12]
+      skill: s32debugger-error-resolution
+
+  - id: NET-08
+    name: bridge_call_timeout
+    category: networking
+    title: GDB did not run the command in time
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.command, control.interrupt, control.transcript, control.ccs_command, control.ccs_transcript]
+      labels: [BRIDGE_REQUEST_FAILED]
+      patterns:
+        - "['\"]code['\"]:\\s*-32603,\\s*['\"]message['\"]:\\s*['\"]['\"]"
+        - 'JSON-RPC bridge request failed:\s*(?:timed out|\[WinError 10060\])'
+    detection_signal:
+      - BRIDGE_REQUEST_FAILED with JSON-RPC code -32603 and an empty message (bridge-side 10 s timeout, defect D3)
+      - "BRIDGE_REQUEST_FAILED: 'timed out' (MCP-side socket timeout)"
+    root_causes:
+      - the target is running after 'continue', so GDB cannot accept commands
+      - the GDB main thread is busy (bridge timeout 10 s)
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=true
+        if_true: GDB is alive but busy; the target probably runs -> next_actions
+        if_false: GDB exited -> diagnose SES-02
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.interrupt
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: halt the running target so GDB accepts commands again
+      - order: 2
+        kind: mcp_action
+        action: control.command
+        params: {gdb_client_id: "{gdb_client_id}", command: "<command that timed out>"}
+        purpose: retry the command
+    success_criteria: the retried command returns ok output within the bridge timeout
+    if_still_failing:
+      diagnose_next: [SES-07, NET-07]
+      skill: s32debugger-error-resolution
+
+  - id: NET-09
+    name: ccs_bridge_port_in_use
+    category: networking
+    title: CCS bridge port taken
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_ccs]
+      labels: [CCS_BRIDGE_START_FAILED, ACTION_FAILED]
+      patterns:
+        - 'TCP port \d+ is already in use'
+    detection_signal:
+      - "CCS_BRIDGE_START_FAILED: 'TCP port N is already in use'"
+    root_causes:
+      - a previous CCS bridge of this session still runs
+      - another process uses the port
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.ccs_bridge
+        look_for: running=true on port {port}
+        if_true: the bridge of this session already runs -> reuse it or stop it (next_actions 1)
+        if_false: another process uses the port -> C2
+      - id: C2
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: a GDB bridge or CCS process that may hold port {port}
+        if_true: choose another port (next_actions 2)
+        if_false: choose another port (next_actions 2)
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_ccs
+        purpose: only if inspect.ccs_bridge shows the bridge of this session on that port
+      - order: 2
+        kind: mcp_action
+        action: control.start_ccs
+        params: {port: "<free_port>"}
+        purpose: start the CCS bridge on another free port (not {port})
+    success_criteria: control.start_ccs returns running=true and the port accepts connections
+    if_still_failing:
+      diagnose_next: [NET-10]
+      skill: s32debugger-ccs-interactive-session
+
+  - id: NET-10
+    name: ccs_bridge_not_ready
+    category: networking
+    title: CCS bridge failed to start
+    since: "2.1.0"
+    layer: L4
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_ccs]
+      labels: [CCS_BRIDGE_START_FAILED, ACTION_FAILED]
+      patterns:
+        - 'CCS bridge process exited before its port became ready'
+        - 'CCS bridge port \d+ did not become ready within'
+    detection_signal:
+      - "CCS_BRIDGE_START_FAILED: 'exited before its port became ready'"
+      - "CCS_BRIDGE_START_FAILED: 'did not become ready within 30s'"
+    root_causes:
+      - ccs.exe failed to start
+      - Tcl error in the bridge script
+      - slow host
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.ccs_bridge
+        look_for: the logfile path; read the logfile for the Tcl error that stopped the bridge
+        if_true: a Tcl error is logged -> report it
+        if_false: -> C2
+      - id: C2
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: leftover CCS processes (ccs_pid)
+        if_true: a leftover CCS process may block the start -> next_actions 2
+        if_false: retry once (next_actions 1)
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.start_ccs
+        params: {port: "{port}"}
+        purpose: retry once (slow host)
+      - order: 2
+        kind: user
+        purpose: clear leftover CCS processes
+        description: If leftover CCS processes are listed, ask the user before stopping them, then retry control.start_ccs
+        ask_user_first: true
+    success_criteria: control.start_ccs returns running=true
+    if_still_failing:
+      diagnose_next: [ENV-07, NET-09]
+      skill: s32debugger-ccs-interactive-session
+
+  - id: NET-11
+    name: ccs_script_timeout
+    category: networking
+    title: One-shot CCS script hung
+    since: "2.1.0"
+    layer: L1
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.run_ccs_tcl]
+      patterns:
+        - 'CCS TCL script timed out after \d+'
+    detection_signal:
+      - "control.run_ccs_tcl result error: 'CCS TCL script timed out after 120s and was terminated'"
+    root_causes:
+      - the script waits on an unreachable or occupied probe
+      - the script misses a final 'exit' or waits for input
+    checks:
+      - id: C1
+        kind: user
+        description: Inspect the partial stdout / stderr returned with the timeout for the last CCS step that ran
+      - id: C2
+        kind: skill
+        skill: s32debugger-ccs-run-tcl-script
+        look_for: the script ends with 'exit' and does not wait for input
+        if_true: the probe or target blocks the script -> diagnose NET-01 / NET-02
+        if_false: fix the script ending first
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-ccs-generate-self-contained-tcl
+        purpose: reduce the script to a minimal first checkpoint (config cc and get_target_info)
+      - order: 2
+        kind: user
+        purpose: if the minimal script also hangs, run the NET-01 / NET-02 checks and report the findings
+    success_criteria: the minimal script finishes within the timeout and prints its first checkpoint
+    if_still_failing:
+      diagnose_next: [NET-01, NET-02]
+      skill: s32debugger-ccs-run-tcl-script
+
+  - id: NET-12
+    name: probe_link_dropped
+    category: networking
+    title: Probe link lost during session
+    since: "2.1.0"
+    layer: L0
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: provisional
+    match:
+      actions: [control.command, control.interrupt]
+      patterns:
+        - 'Remote connection closed'
+        - 'Remote communication error'
+    detection_signal:
+      - "'Remote connection closed' / 'Remote communication error' (debugger output, wording provisional)"
+    root_causes:
+      - probe reset or power loss
+      - cable problem
+      - watchdog reset of the target
+      - GTA crash
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_server
+        look_for: running=false
+        if_true: GTA crashed -> restart the session
+        if_false: -> C2
+      - id: C2
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=true but bridge commands fail
+        if_true: the probe link dropped under a live GDB -> C3
+        if_false: GDB exited -> diagnose SES-02
+      - id: C3
+        kind: user
+        description: "IP probe only: ask the user whether the probe is reachable and powered"
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: confirm hardware state
+        description: Ask the user to confirm the probe and the board are powered and connected
+        ask_user_first: true
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the broken session
+        ask_user_first: true
+      - order: 3
+        kind: skill
+        skill: s32debugger-navigate-installation
+        purpose: pick the attach template so the restart does not reset the running target
+      - order: 4
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<attach config_file>"}
+        purpose: restart the session with the attach template
+        ask_user_first: true
+    success_criteria: control.start_gdb returns connected=true and control.command executes again
+    if_still_failing:
+      diagnose_next: [NET-01, INIT-05]
+      skill: s32debugger-error-resolution
+
+  # ==========================================================================
+  # INIT - Target initialization
+  # ==========================================================================
+
+  - id: INIT-01
+    name: gdb_exit_during_board_init
+    category: initialization
+    title: GDB exited during startup
+    since: "2.1.0"
+    layer: L1-L3
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'GDB process exited during startup'
+    detection_signal:
+      - "control.start_gdb: 'GDB process exited during startup (board_init)'"
+    root_causes:
+      - probe not reachable or occupied
+      - wrong _SOC_NAME / _CORE_NAME in the config
+      - init script failure
+      - secured target
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=false; last_error or last_connect_error carries the reason
+        if_true: re-diagnose with last_connect_error when it is set
+        if_false: -> C2
+      - id: C2
+        kind: skill
+        skill: s32debugger-ccs-execution-router
+        look_for: CCS generic discovery and family sanity (L0-L2) succeed
+        if_true: lower layers are healthy -> diagnose INIT-02 / INIT-04
+        if_false: probe or target problem -> diagnose NET-01 / INIT-05
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-error-resolution
+        purpose: layered triage from the shallowest unproven layer
+      - order: 2
+        kind: skill
+        skill: s32debugger-resolve-core-name-from-context
+        purpose: confirm _SOC_NAME / _CORE_NAME before regenerating the config
+    success_criteria: the cause is identified at a specific layer and the matching entry is followed
+    if_still_failing:
+      diagnose_next: [INIT-02, INIT-04, NET-01]
+      skill: s32debugger-error-resolution
+
+  - id: INIT-02
+    name: wrong_soc_or_core_name
+    category: initialization
+    title: Wrong _SOC_NAME / _CORE_NAME
+    since: "2.1.0"
+    layer: L3
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: provisional
+    match:
+      actions: [control.start_gdb, generate.gdb_config_file]
+      patterns:
+        - '\b(?:unknown|invalid|unsupported)\s+(?:core|soc)(?:\s+name)?\b'
+        - '\b_(?:CORE|SOC)_NAME\b'
+    detection_signal:
+      - init script error on the core lookup (wording provisional)
+      - GDB exits in board_init after a config with guessed names
+    root_causes:
+      - names not taken from <family>_context.py
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: soc_name / core_name differ from <family>_context.py
+        if_true: names were guessed -> next_actions
+        if_false: -> C2
+      - id: C2
+        kind: skill
+        skill: s32debugger-resolve-core-name-from-context
+        look_for: the authoritative _SOC_NAME / _CORE_NAME values
+        if_true: regenerate with them
+        if_false: diagnose INIT-01
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-resolve-core-name-from-context
+        purpose: resolve the exact family values
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clear the failed client registration
+        confirm_when: *last_client_gta
+      - order: 3
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {soc_name: "<_SOC_NAME>", core_name: "<_CORE_NAME>", port: "<bridge_port>"}
+        purpose: regenerate the config with the resolved names
+      - order: 4
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<new config_file>"}
+        purpose: restart with the new config
+    success_criteria: control.start_gdb returns bridge_ready=true, connected=true
+    if_still_failing:
+      diagnose_next: [INIT-01, INIT-08]
+      skill: s32debugger-resolve-core-name-from-context
+
+  - id: INIT-03
+    name: dap_variant_mismatch
+    category: initialization
+    title: Wrong DAP chain variant
+    since: "2.1.0"
+    layer: L1-L2
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.ccs_command, control.run_ccs_tcl]
+      patterns:
+        - '\bBus error\b'
+        - 'Initialization sequence is not found'
+    detection_signal:
+      - "CCS 'Bus error' at get_target_info or while building the chain"
+      - "'Initialization sequence is not found'"
+    root_causes:
+      - dap used on a dapv6 part (for example S32N)
+    checks:
+      - id: C1
+        kind: user
+        description: Check whether the failing chain used the 'dap' variant on a DAP-v6 family (for example S32N)
+      - id: C2
+        kind: skill
+        skill: s32debugger-lookup-for-soc-init-sequence
+        look_for: the family init script header uses dapv6
+        if_true: rebuild with dapv6 (next_actions)
+        if_false: diagnose INIT-10
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.ccs_command
+        params: {command: "delete all"}
+        purpose: resident CCS session only - clear the failed chain before rebuilding
+      - order: 2
+        kind: skill
+        skill: s32debugger-ccs-generate-self-contained-tcl
+        purpose: rebuild the chain with the dapv6 variant from a clean state
+    success_criteria: get_target_info returns target data without a Bus error
+    if_still_failing:
+      diagnose_next: [ORD-08, INIT-10]
+      skill: s32debugger-ccs-execution-router
+
+  - id: INIT-04
+    name: target_secured
+    category: initialization
+    title: Target is secured / locked
+    since: "2.1.0"
+    layer: L2-L3
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb, control.command]
+      patterns:
+        - 'Target is secured'
+        - 'SoC is still secure'
+        - '\bError\s*102\b'
+        - '\bError\s*601\b'
+    detection_signal:
+      - "'Target is secured', 'SoC is still secure'"
+      - Error 102 (SoC still secure), Error 601 (wrong password / response / auth type)
+    root_causes:
+      - lifecycle locked
+      - secure debug not configured
+      - wrong auth type or key
+    checks:
+      - id: C1
+        kind: user
+        description: Confirm the device lifecycle (secured / locked) and the provisioned auth type (password or challenge-response)
+        if_true: continue with next_actions
+        if_false: re-diagnose with the exact error text
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32sdaf-secure-debug-session
+        purpose: secure debug unlock flow
+      - order: 2
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {secure_type: "<PWD|CR>", secure_key: "<key>", port: "<bridge_port>"}
+        purpose: standalone flow - embed the secure debug settings in the config
+        ask_user_first: true
+    success_criteria: "GDB connects without 'Target is secured' / Error 102 / Error 601"
+    if_still_failing:
+      diagnose_next: []
+      skill: s32sdaf-secure-debug-session
+
+  - id: INIT-05
+    name: target_unpowered_or_in_reset
+    category: initialization
+    title: Target not visible behind the probe
+    since: "2.1.0"
+    layer: L1
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: provisional
+    match:
+      actions: [control.start_gdb, control.run_ccs_tcl, control.ccs_command]
+      patterns:
+        - '\bno target (?:found|detected|connected)\b'
+        - '\b(?:core|target|soc) (?:is )?(?:held )?in reset\b'
+        - '\btarget (?:is )?not powered\b'
+    detection_signal:
+      - probe reachable but CCS discovery finds no target
+      - connect timeout (wording provisional)
+    root_causes:
+      - board power off
+      - reset held
+      - wrong boot mode
+      - low-power state
+    checks:
+      - id: C1
+        kind: skill
+        skill: s32debugger-ccs-run-tcl-script
+        look_for: generic discovery reaches the probe but finds no target
+        if_true: the target is invisible -> C2
+        if_false: the target is visible -> diagnose INIT-01
+      - id: C2
+        kind: user
+        description: Ask the user to check board power, reset and boot-mode switches
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: restore target visibility
+        description: Ask the user to power the board, release reset and set the debug boot mode
+      - order: 2
+        kind: skill
+        skill: s32debugger-ccs-run-tcl-script
+        purpose: repeat CCS generic discovery
+    success_criteria: CCS generic discovery lists the target
+    if_still_failing:
+      diagnose_next: [NET-01, INIT-04]
+      skill: s32debugger-error-resolution
+
+  - id: INIT-06
+    name: memory_not_initialized
+    category: initialization
+    title: Memory not accessible after attach
+    since: "2.1.0"
+    layer: L3
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: true
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.command]
+      patterns:
+        - 'Cannot access memory at address'
+    detection_signal:
+      - "'Cannot access memory at address 0x...'"
+    root_causes:
+      - clocks / partitions / SRAM / DDR not initialized
+      - attach on an uninitialized SoC
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: connected=true (the session itself is alive)
+        if_true: -> C2
+        if_false: diagnose SES-02
+      - id: C2
+        kind: skill
+        skill: s32debugger-lookup-for-soc-init-sequence
+        look_for: the region needs clock / partition / SRAM / DDR init that the attach flow skipped
+        if_true: bring-up from reset is needed (next_actions)
+        if_false: check the address against the memory map of this core
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-lookup-for-soc-init-sequence
+        purpose: identify the missing init step
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the attach session
+        ask_user_first: true
+      - order: 3
+        kind: skill
+        skill: s32debugger-navigate-installation
+        purpose: pick the bareboard template
+      - order: 4
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<bareboard config_file>"}
+        purpose: bring-up from reset with the bareboard template (resets the target)
+        ask_user_first: true
+    success_criteria: the memory read succeeds after the bring-up
+    if_still_failing:
+      diagnose_next: [INIT-08, INIT-07]
+      skill: s32debugger-lookup-for-soc-init-sequence
+
+  - id: INIT-07
+    name: reset_or_halt_failed
+    category: initialization
+    title: Core does not reset or halt
+    since: "2.1.0"
+    layer: L3
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: true
+    blocking: true
+    pattern_status: provisional
+    match:
+      actions: [control.interrupt, control.command, control.start_gdb]
+      patterns:
+        - '\bCannot halt (?:the )?core\b'
+        - '\b(?:failed to|cannot|unable to) (?:reset|halt) (?:the )?(?:core|target)\b'
+    detection_signal:
+      - "'Cannot halt core' / reset or halt errors (wording provisional)"
+      - control.interrupt fails
+    root_causes:
+      - core in lockup or deep sleep
+      - reset type or reset delay mismatch
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=true and connected=true
+        if_true: GDB is alive; the core does not respond -> C2
+        if_false: diagnose SES-02
+      - id: C2
+        kind: mcp_action
+        action: control.transcript
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: reset / halt errors from the init script
+        if_true: adjust reset_type / reset_delay (next_actions 2)
+        if_false: retry the interrupt (next_actions 1)
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.interrupt
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: retry the halt once
+      - order: 2
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {reset_type: "<reset_type>", reset_delay: "<reset_delay>", port: "<bridge_port>"}
+        purpose: regenerate with another reset type / delay (the restart resets the target)
+        ask_user_first: true
+      - order: 3
+        kind: user
+        purpose: full reset
+        description: Ask the user for a power-cycle or hardware reset of the board
+        ask_user_first: true
+    success_criteria: control.interrupt halts the core and control.command reads the PC
+    if_still_failing:
+      diagnose_next: [SES-07, NET-12]
+      skill: s32debugger-error-resolution
+
+  - id: INIT-08
+    name: wrong_attach_or_bareboard
+    category: initialization
+    title: Wrong startup scenario
+    since: "2.1.0"
+    layer: L3
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: true
+    blocking: true
+    pattern_status: none
+    notes: Rated GUARDED (the plan said AUTO) because switching to the bareboard template resets a running target.
+    match:
+      actions: [control.start_gdb]
+    detection_signal:
+      - unexpected reset of a running application
+      - memory errors right after attach
+    root_causes:
+      - attach vs bareboard template chosen against the actual target state
+    checks:
+      - id: C1
+        kind: user
+        description: Ask whether an application already runs on the target (attach) or the target must be brought up from reset (bareboard)
+      - id: C2
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: the config_file name shows which template was used
+        if_true: the template does not fit the target state -> next_actions
+        if_false: diagnose INIT-06
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-navigate-installation
+        purpose: find the template that matches the target state
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the current session
+        ask_user_first: true
+      - order: 3
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {template_name: "<attach or bareboard template>", port: "<bridge_port>"}
+        purpose: regenerate the config from the right template
+      - order: 4
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<new config_file>"}
+        purpose: restart; a bareboard template resets the target
+        ask_user_first: true
+    success_criteria: the session starts without resetting a running application (attach) or with a clean bring-up (bareboard)
+    if_still_failing:
+      diagnose_next: [INIT-06, INIT-01]
+      skill: s32debugger-navigate-installation
+
+  - id: INIT-09
+    name: elf_load_failed
+    category: initialization
+    title: ELF or symbol load failed
+    since: "2.1.0"
+    layer: L5
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.command]
+      patterns:
+        - '\.(?:elf|axf|out)["'']?:\s*No such file or directory'
+        - 'not in executable format'
+        - 'File format not recognized'
+        - '(?:can''t|cannot) read symbols'
+    detection_signal:
+      - "load / file errors: 'No such file', 'not in executable format'"
+    root_causes:
+      - wrong ELF path
+      - ELF / GDB architecture mismatch
+      - flash image loaded with 'load'
+    checks:
+      - id: C1
+        kind: user
+        description: Verify that the ELF path exists on the host and points to the intended build
+      - id: C2
+        kind: skill
+        skill: s32debugger-resolve-gdb-variant
+        look_for: the ELF architecture matches the GDB variant (arm32 vs arm64)
+        if_true: the path or file is the problem
+        if_false: switch to the matching GDB
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: fix the ELF path
+        description: Ask the user for the correct ELF path when it does not exist
+      - order: 2
+        kind: skill
+        skill: s32debugger-resolve-gdb-variant
+        purpose: pick the GDB that matches the ELF architecture
+      - order: 3
+        kind: skill
+        skill: s32debugger-flash-programming
+        purpose: use the flash workflow for flash images instead of 'load'
+    success_criteria: file / symbol-file / load complete without errors
+    if_still_failing:
+      diagnose_next: [SES-03]
+      skill: s32debugger-error-resolution
+
+  - id: INIT-10
+    name: ccs_wrong_chain_position
+    category: initialization
+    title: CCS per-core operation rejected
+    since: "2.1.0"
+    layer: L2
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.ccs_command, control.run_ccs_tcl]
+      patterns:
+        - '\bUnimplemented\b'
+        - '\bInvalid parameter\b'
+        - 'no such element in array'
+    detection_signal:
+      - "'Unimplemented' / 'Invalid parameter' while ccs::all_run_mode works"
+      - "'no such element in array'"
+    root_causes:
+      - wrong chain index (the SoC node sits at position 0)
+      - uppercase register name (names are lowercase, for example pc)
+      - unknown core token
+    checks:
+      - id: C1
+        kind: user
+        description: Check whether chain-level queries such as ccs::all_run_mode succeed while the per-core operation fails
+      - id: C2
+        kind: mcp_action
+        action: control.ccs_transcript
+        look_for: the failing per-core command and the core index it used
+        if_true: resolve the real chain positions (next_actions)
+        if_false: diagnose SES-06
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.ccs_command
+        params: {command: "display ccs::get_config_chain"}
+        purpose: list the real chain positions (the SoC node often sits at position 0)
+      - order: 2
+        kind: user
+        purpose: retry on the resolved core position
+        description: Retry the per-core operation on the resolved position; use lowercase register names (pc, not PC)
+    success_criteria: the per-core operation succeeds on the resolved position
+    if_still_failing:
+      diagnose_next: [INIT-03, SES-06]
+      skill: s32debugger-ccs-interactive-session
+
+  # ==========================================================================
+  # ORD - Process start ordering / lifecycle
+  # ==========================================================================
+
+  - id: ORD-01
+    name: gdb_before_gta_ready
+    category: ordering
+    title: GDB started before GTA listens
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: none
+    notes: Shares the 'Connection refused' text with NET-03; reached through error_id or NET-03 if_still_failing (defect D6).
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+    detection_signal:
+      - "'Connection refused' right after control.start_gdb auto-started GTA"
+      - GTA readiness is checked by PID only (defect D6)
+    root_causes:
+      - GDB connected before GTA opened its port
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_server
+        look_for: running=true with a recently started PID
+        if_true: GTA was still starting -> next_actions
+        if_false: diagnose NET-03
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: inspect.gdb_server
+        purpose: wait a few seconds and confirm GTA is still running
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clear the failed client registration
+        confirm_when: *last_client_gta
+      - order: 3
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: restart now that GTA listens
+    success_criteria: control.start_gdb returns bridge_ready=true, connected=true
+    if_still_failing:
+      diagnose_next: [NET-03]
+      skill: s32debugger-error-resolution
+
+  - id: ORD-02
+    name: config_without_bridge
+    category: ordering
+    title: Config has no bridge block
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb, control.command, control.interrupt, control.transcript]
+      labels: [PRECONDITION_FAILED, ACTION_FAILED]
+      patterns:
+        - 'No JSON-RPC bridge port (?:is )?configured'
+    detection_signal:
+      - "'No JSON-RPC bridge port configured' (control.start_gdb)"
+      - "PRECONDITION_FAILED 'No JSON-RPC bridge port is configured for GDB client X' (bridge actions)"
+    root_causes:
+      - config not produced by generate.gdb_config_file
+      - no port given when the config was generated
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: bridge_port=null
+        if_true: the config has no start_bridge block -> next_actions
+        if_false: re-diagnose with the exact error text
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {port: "<free_port>"}
+        purpose: regenerate the config with a bridge port (bakes in start_bridge)
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clear the client started without a bridge
+        confirm_when: *last_client_gta
+      - order: 3
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<new config_file>"}
+        purpose: restart with the bridge-enabled config
+    success_criteria: inspect.gdb_client_status shows a bridge_port and connected=true
+    if_still_failing:
+      diagnose_next: [ENV-06]
+      skill: s32debugger-generate-gdb-config-file
+
+  - id: ORD-03
+    name: command_without_session
+    category: ordering
+    title: Bridge / CCS command with no session
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.command, control.interrupt, control.transcript, control.stop_gdb, control.ccs_command, control.ccs_transcript, inspect.gdb_client_status]
+      labels: [NOT_FOUND, PRECONDITION_FAILED, ACTION_FAILED]
+      patterns:
+        - 'Unknown gdb_client_id'
+        - 'No GDB clients available'
+        - 'Multiple GDB clients are available'
+        - 'call control\.start_ccs first'
+        - 'No resident CCS bridge is running'
+    detection_signal:
+      - "NOT_FOUND 'Unknown gdb_client_id'"
+      - "'No GDB clients available' / 'Multiple GDB clients are available; specify gdb_client_id'"
+      - "'No resident CCS bridge is running; call control.start_ccs first'"
+    root_causes:
+      - command sent before start or after stop
+      - wrong or missing gdb_client_id
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: found=false
+        if_true: the client is not registered -> next_actions 1
+        if_false: use the gdb_client_id reported by the status
+      - id: C2
+        kind: mcp_action
+        action: inspect.ccs_bridge
+        look_for: "CCS commands only: running=false"
+        if_true: start the CCS bridge (next_actions 2)
+        if_false: retry the command
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: start the session first (or use the gdb_client_id that control.start_gdb registered)
+      - order: 2
+        kind: mcp_action
+        action: control.start_ccs
+        purpose: CCS commands only - start the resident CCS bridge first
+    success_criteria: the command runs against a registered, running session
+    if_still_failing:
+      diagnose_next: [SES-02]
+      skill: s32debugger-start-standalone-live-session
+
+  - id: ORD-04
+    name: client_id_already_exists
+    category: ordering
+    title: Client ID still registered
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'GDB client \S+ already exists'
+    detection_signal:
+      - "'GDB client X already exists'"
+    root_causes:
+      - a failed start keeps the client registered for inspection
+      - the client ID is reused
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: found=true; running=false means an earlier start failed
+        if_true: clear the old registration (next_actions)
+        if_false: a live session already uses the ID -> reuse it or pick another ID
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clear the stale registration
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: start the client again
+    success_criteria: control.start_gdb returns bridge_ready=true, connected=true
+    if_still_failing:
+      diagnose_next: [NET-04, INIT-01]
+      skill: s32debugger-error-resolution
+
+  - id: ORD-05
+    name: multicore_order_violation
+    category: ordering
+    title: Wrong multicore start order
+    since: "2.1.0"
+    layer: L3-L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: none
+    match:
+      actions: [control.start_gdb]
+    detection_signal:
+      - secondary core attach fails
+      - boot core reset unexpectedly
+    root_causes:
+      - a secondary core was started first
+      - board_init ran more than once
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: role / core_name of the client that started first
+        if_true: the boot core was not first -> next_actions
+        if_false: diagnose INIT-01
+      - id: C2
+        kind: skill
+        skill: s32debugger-start-multicore-standalone-live-debug-session
+        look_for: the boot-core-first order for this family
+        if_true: follow that order
+        if_false: diagnose INIT-01
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the secondary clients
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: skill
+        skill: s32debugger-start-multicore-standalone-live-debug-session
+        purpose: start the boot core first (board_init once), then the secondaries with core_init only
+    success_criteria: every client reports connected=true and the boot core was not reset by a secondary
+    if_still_failing:
+      diagnose_next: [INIT-01]
+      skill: s32debugger-start-multicore-standalone-live-debug-session
+
+  - id: ORD-06
+    name: orphaned_processes
+    category: ordering
+    title: Leftover debug processes
+    since: "2.1.0"
+    layer: L4
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: true
+    blocking: true
+    pattern_status: verified
+    notes: May be a false positive while defect D1 is open (is_active_session never becomes true).
+    match:
+      actions: [inspect.debug_processes, control.start_gdb]
+      patterns:
+        - 'Debug processes are already running on this host'
+        - '[''"]?orphaned_processes[''"]?\s*[:=]\s*true'
+    detection_signal:
+      - inspect.debug_processes reports orphaned_processes=true
+    root_causes:
+      - a previous run did not clean up
+      - another agent or IDE runs a session
+      - the MCP server crashed
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: the GDB / GTA / CCS PIDs and whether they belong to this session
+        if_true: tracked PIDs -> next_actions 1
+        if_false: untracked PIDs -> next_actions 2
+      - id: C2
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: the client PID matches one of the discovered GDB PIDs
+        if_true: the process is tracked by this session
+        if_false: the process is external
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop GDB clients registered in this MCP session
+        ask_user_first: true
+      - order: 2
+        kind: user
+        purpose: handle untracked processes
+        description: Ask the user to close untracked GDB / GTA / CCS processes or to approve stopping them
+        ask_user_first: true
+    success_criteria: inspect.debug_processes reports orphaned_processes=false
+    if_still_failing:
+      diagnose_next: [NET-02]
+      skill: s32debugger-error-resolution
+
+  - id: ORD-07
+    name: ccs_gdb_probe_conflict
+    category: ordering
+    title: CCS bridge and GDB session share the probe
+    since: "2.1.0"
+    layer: L0 / L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: none
+    match:
+      actions: [control.start_gdb, control.start_ccs]
+    detection_signal:
+      - inspect.ccs_bridge running=true while GDB connect fails (or the reverse)
+    root_causes:
+      - two owners of the same probe
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.ccs_bridge
+        look_for: running=true
+        if_true: the CCS bridge holds the probe -> next_actions 1
+        if_false: -> C2
+      - id: C2
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=true
+        if_true: a GDB session holds the probe -> next_actions 2
+        if_false: diagnose NET-02
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_ccs
+        purpose: before a GDB session - release the probe held by the CCS bridge
+      - order: 2
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: before a CCS bridge - release the probe held by GDB
+        confirm_when: *last_client_gta
+      - order: 3
+        kind: user
+        purpose: retry the action that failed (control.start_gdb or control.start_ccs)
+    success_criteria: the retried start action succeeds with a single probe owner
+    if_still_failing:
+      diagnose_next: [NET-02]
+      skill: s32debugger-ccs-execution-router
+
+  - id: ORD-08
+    name: ccs_chain_not_cleared
+    category: ordering
+    title: CCS chain rebuilt without cleanup
+    since: "2.1.0"
+    layer: L1
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.ccs_command, control.run_ccs_tcl]
+      patterns:
+        - 'Maximum number of Command Converters'
+        - '\bconfig fail\b'
+    detection_signal:
+      - "'Maximum number of Command Converters reached'"
+      - "'config fail'"
+    root_causes:
+      - "missing 'delete all' before a new 'config cc' / config_chain"
+    checks:
+      - id: C1
+        kind: user
+        description: "Check whether the script or session ran 'config cc' or config_chain again without 'delete all'"
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.ccs_command
+        params: {command: "delete all"}
+        purpose: resident CCS session - clear the accumulated command converters
+      - order: 2
+        kind: skill
+        skill: s32debugger-ccs-generate-self-contained-tcl
+        purpose: "one-shot scripts - add 'delete all' before rebuilding the chain"
+    success_criteria: "'config cc' succeeds again"
+    if_still_failing:
+      diagnose_next: [INIT-03]
+      skill: s32debugger-ccs-run-tcl-script
+
+  - id: ORD-09
+    name: install_path_change_in_session
+    category: ordering
+    title: Installation path changed mid-session
+    since: "2.1.0"
+    layer: H
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    notes: The guard rarely fires while defect D1 is open (is_active_session never becomes true).
+    match:
+      actions: [control.set_installation_path]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'Cannot change the S32Debugger installation path while a debug session is active'
+    detection_signal:
+      - "'Cannot change the S32Debugger installation path while a debug session is active'"
+    root_causes:
+      - path change attempted during an active session
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.installation_path
+        look_for: the current effective_installation_path
+        if_true: stop the session before changing it
+        if_false: set the path directly
+      - id: C2
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: the running GDB / GTA processes of the session
+        if_true: stop them (next_actions 1)
+        if_false: retry control.set_installation_path
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: stop the active session
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: mcp_action
+        action: control.set_installation_path
+        params: {installation_path: "<new installation_path>"}
+        purpose: switch the installation
+      - order: 3
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: restart the session on the new installation
+    success_criteria: inspect.installation_path shows the new path and the session restarts
+    if_still_failing:
+      diagnose_next: [ENV-02]
+      skill: s32debugger-discover-installation
+
+  - id: ORD-10
+    name: gta_stopped_with_last_client
+    category: ordering
+    title: GTA stopped together with the last client
+    since: "2.1.0"
+    layer: L4
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    notes: The signal comes from a successful control.stop_gdb; pass that output as error_text, or look up ORD-10 by error_id before stopping the last client.
+    match:
+      actions: [control.stop_gdb]
+      patterns:
+        - 'Stopped (?:managed|external) GTA process'
+    detection_signal:
+      - "control.stop_gdb output 'Stopped managed GTA process' / 'Stopped external GTA process'"
+    root_causes:
+      - the last control.stop_gdb also stops GTA, even when something else uses it
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.debug_processes
+        look_for: other GDB processes (another IDE or agent) that used the same GTA
+        if_true: GTA is shared -> warn the user (next_actions 1)
+        if_false: no impact; restart when needed
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: protect a shared GTA
+        description: Before stopping the last GDB client, warn the user that GTA stops too and that another debugger session using the same GTA would lose its server
+        ask_user_first: true
+      - order: 2
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: restart when needed; control.start_gdb auto-starts GTA again
+    success_criteria: inspect.gdb_server reports running=true when a session is needed again
+    if_still_failing:
+      diagnose_next: [NET-03]
+      skill: s32debugger-error-resolution
+
+  # ==========================================================================
+  # ENV - Environment / installation / missing files
+  # ==========================================================================
+
+  - id: ENV-01
+    name: install_path_missing
+    category: environment
+    title: No installation path
+    since: "2.1.0"
+    layer: H
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    assumes_installation_path: false
+    match:
+      labels: [PRECONDITION_FAILED, ACTION_FAILED]
+      patterns:
+        - 'No S32Debugger installation path is configured'
+        - 'No active S32Debugger installation path is available'
+    detection_signal:
+      - "PRECONDITION_FAILED: 'No S32Debugger installation path is configured'"
+      - "'No active S32Debugger installation path is available'"
+    root_causes:
+      - settings.installation_path not set and no runtime path set
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.installation_path
+        look_for: effective_installation_path=null
+        if_true: set a path (next_actions)
+        if_false: re-diagnose; a path is configured
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-discover-installation
+        purpose: find and normalize the installation root
+      - order: 2
+        kind: mcp_action
+        action: control.set_installation_path
+        params: {installation_path: "<installation root>"}
+        purpose: set the runtime installation path
+    success_criteria: inspect.installation_path reports an effective_installation_path
+    if_still_failing:
+      diagnose_next: [ENV-02]
+      skill: s32debugger-discover-installation
+
+  - id: ENV-02
+    name: install_path_invalid
+    category: environment
+    title: Installation path invalid
+    since: "2.1.0"
+    layer: H
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    assumes_installation_path: false
+    match:
+      actions: [control.set_installation_path, generate.gdb_config_file]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'Invalid S32Debugger installation path'
+        - 'demo_utils\.py not found at'
+    detection_signal:
+      - "'Invalid S32Debugger installation path' listing missing GTA / CCS / demo_utils.py / GDB"
+    root_causes:
+      - wrong directory level
+      - partial installation
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.installation_path
+        look_for: the configured and runtime paths
+        if_true: compare them with the installation root
+        if_false: set a path (next_actions)
+      - id: C2
+        kind: skill
+        skill: s32debugger-discover-installation
+        look_for: a root that contains S32Debugger/Debugger/Server/gta and a gdb folder
+        if_true: set that root (next_actions)
+        if_false: the installation is incomplete -> diagnose ENV-07
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-discover-installation
+        purpose: find the normalized installation root
+      - order: 2
+        kind: mcp_action
+        action: control.set_installation_path
+        params: {installation_path: "<normalized installation root>"}
+        purpose: set the normalized path
+    success_criteria: control.set_installation_path returns 'installation path set to'
+    if_still_failing:
+      diagnose_next: [ENV-07]
+      skill: s32debugger-discover-installation
+
+  - id: ENV-03
+    name: gdb_executable_not_found
+    category: environment
+    title: GDB executable missing
+    since: "2.1.0"
+    layer: H
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'GDB executable not found at'
+    detection_signal:
+      - "'GDB executable not found at'"
+    root_causes:
+      - guessed or wrong gdb_path
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.installed_gdbs
+        look_for: the list of installed gdb-py executables
+        if_true: pick the matching one (next_actions)
+        if_false: diagnose ENV-02
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-resolve-gdb-variant
+        purpose: choose arm32 vs arm64 for the target core
+      - order: 2
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path from inspect.installed_gdbs>", config_file: "<config_file>"}
+        purpose: restart with an existing GDB executable
+    success_criteria: control.start_gdb no longer reports a missing executable
+    if_still_failing:
+      diagnose_next: [ENV-02]
+      skill: s32debugger-resolve-gdb-variant
+
+  - id: ENV-04
+    name: config_file_not_found
+    category: environment
+    title: Config file missing
+    since: "2.1.0"
+    layer: H
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'Config file not found at'
+    detection_signal:
+      - "'Config file not found at'"
+    root_causes:
+      - wrong or stale config_file path
+    checks:
+      - id: C1
+        kind: user
+        description: Compare config_file with the path returned by the last generate.gdb_config_file call
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {port: "<bridge_port>"}
+        purpose: generate a fresh config (same soc_family / script_type / template_name)
+      - order: 2
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file returned by generate.gdb_config_file>"}
+        purpose: start with the returned config_file
+    success_criteria: control.start_gdb no longer reports a missing config file
+    if_still_failing:
+      diagnose_next: [ENV-05]
+      skill: s32debugger-generate-gdb-config-file
+
+  - id: ENV-05
+    name: template_not_found
+    category: environment
+    title: Config template missing
+    since: "2.1.0"
+    layer: H
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [generate.gdb_config_file]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'Template not found at'
+        - '\b(?:template_name|soc_family|script_type) is required\b'
+        - 'Path traversal detected'
+    detection_signal:
+      - "'Template not found at'"
+      - "'template_name / soc_family / script_type is required'"
+    root_causes:
+      - wrong soc_family / script_type / template_name
+      - a name that escapes the installation folder
+    checks:
+      - id: C1
+        kind: skill
+        skill: s32debugger-navigate-installation
+        look_for: the template under S32Debugger/Examples for the soc_family and script_type
+        if_true: use the exact names (next_actions)
+        if_false: diagnose ENV-02
+    next_actions:
+      - order: 1
+        kind: skill
+        skill: s32debugger-navigate-installation
+        purpose: find the exact soc_family / script_type / template_name
+      - order: 2
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {soc_family: "<soc_family>", script_type: "<script_type>", template_name: "<template_name>", port: "<bridge_port>"}
+        purpose: regenerate with the verified names
+    success_criteria: generate.gdb_config_file returns a config_file
+    if_still_failing:
+      diagnose_next: [ENV-02]
+      skill: s32debugger-navigate-installation
+
+  - id: ENV-06
+    name: bridge_script_missing
+    category: environment
+    title: gdb_bridge.py not available
+    since: "2.1.0"
+    layer: H
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb, generate.gdb_config_file]
+      labels: [ACTION_FAILED]
+      patterns:
+        - 'JSON-RPC bridge script pre-flight check failed'
+        - 'gdb_bridge\.py was not found'
+        - 'No module named [''"]?gdb_bridge'
+    detection_signal:
+      - "'JSON-RPC bridge script pre-flight check failed'"
+      - "GDB: No module named 'gdb_bridge'"
+    root_causes:
+      - incomplete MCP package installation
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.compatible_version
+        look_for: the MCP server version to include in the report
+        if_true: report it with the error
+        if_false: report the error
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: repair the MCP package
+        description: Reinstall or repair the nxp-mcp-s32debugger package (gdb_bridge.py ships with it) and report the problem to the maintainers
+    success_criteria: control.start_gdb passes the bridge pre-flight check
+    if_still_failing:
+      diagnose_next: []
+      skill: s32debugger-error-resolution
+
+  - id: ENV-07
+    name: server_executable_missing
+    category: environment
+    title: GTA / CCS executable or CCS bridge script missing
+    since: "2.1.0"
+    layer: H
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_gdb, control.start_ccs, control.run_ccs_tcl]
+      labels: [ACTION_FAILED, CCS_BRIDGE_START_FAILED]
+      patterns:
+        - '(?:GTA|CCS) executable not found at'
+        - 'CCS bridge script not found at'
+        - 'Could not start GTA \(GDB server\)'
+        - 'Error starting GTA'
+    detection_signal:
+      - "'GTA executable not found', 'CCS executable not found'"
+      - "'CCS bridge script not found' (ships with the MCP package)"
+      - "'Could not start GTA (GDB server)'"
+    root_causes:
+      - partial S32Debugger installation
+      - wrong installation path
+      - incomplete MCP package (CCS bridge script)
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.installation_path
+        look_for: the effective_installation_path in use
+        if_true: verify it (C2)
+        if_false: diagnose ENV-01
+      - id: C2
+        kind: skill
+        skill: s32debugger-discover-installation
+        look_for: GTA and CCS executables under S32Debugger/Debugger/Server
+        if_true: the path is wrong -> set the right one
+        if_false: the installation is incomplete -> next_actions 1
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: repair the installation
+        description: Reinstall or repair S32Debugger (or the MCP package when only the CCS bridge script is missing)
+      - order: 2
+        kind: skill
+        skill: s32debugger-discover-installation
+        purpose: point control.set_installation_path to a complete installation
+    success_criteria: control.start_gdb / control.start_ccs no longer report a missing executable
+    if_still_failing:
+      diagnose_next: [ENV-02]
+      skill: s32debugger-discover-installation
+
+  - id: ENV-08
+    name: unsupported_debugger_version
+    category: environment
+    title: Debugger older than supported
+    since: "2.1.0"
+    layer: H
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: none
+    assumes_installation_path: false
+    notes: No text signal; compare the installed version with inspect.compatible_version.
+    detection_signal:
+      - installed version below min_compatible_debugger_version from inspect.compatible_version
+    root_causes:
+      - old S32Debugger release
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.compatible_version
+        look_for: min_compatible_debugger_version
+        if_true: compare it with the installed version
+        if_false: report the error
+      - id: C2
+        kind: mcp_action
+        action: inspect.installation_path
+        look_for: the version in the installation folder name (for example S32DBG.3.6.11)
+        if_true: older than the minimum -> next_actions
+        if_false: the version is supported; re-diagnose
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: upgrade S32Debugger
+        description: Report the version gap and ask the user to install the minimum supported S32Debugger version or newer
+    success_criteria: the installed version is at or above min_compatible_debugger_version
+    if_still_failing:
+      diagnose_next: []
+      skill: s32debugger-discover-installation
+
+  - id: ENV-09
+    name: invalid_port_value
+    category: environment
+    title: Port out of range
+    since: "2.1.0"
+    layer: H
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.start_ccs, control.start_gdb, control.command]
+      labels: [INVALID_PORT]
+      patterns:
+        - 'Bridge port \d+ is out of valid range'
+        - 'Invalid bridge port \d+: must be in range'
+    detection_signal:
+      - "INVALID_PORT: 'Bridge port N is out of valid range'"
+    root_causes:
+      - bad port parameter or config value
+    checks:
+      - id: C1
+        kind: user
+        description: Check the port value; the allowed range is 1024-65535
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: generate.gdb_config_file
+        params: {port: "<port in 1024-65535>"}
+        purpose: GDB flows - regenerate the config with a valid port
+      - order: 2
+        kind: user
+        purpose: retry the failing action with the corrected port (control.start_gdb or control.start_ccs)
+    success_criteria: the action no longer returns INVALID_PORT
+    if_still_failing:
+      diagnose_next: []
+      skill: s32debugger-generate-gdb-config-file
+
+  # ==========================================================================
+  # SES - Live session / bridge interaction
+  # ==========================================================================
+
+  - id: SES-01
+    name: gdb_command_error
+    category: session
+    title: GDB rejected a command
+    since: "2.1.0"
+    layer: L5
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: none
+    notes: GDB_BUSY is used for every GDB command error while defect D3 is open; re-diagnose with the GDB error text.
+    match:
+      actions: [control.command]
+      labels: [GDB_BUSY]
+    detection_signal:
+      - GDB_BUSY with the GDB error text (label used for every command error, defect D3)
+    root_causes:
+      - the command is invalid for the current state
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: control.transcript
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: the exact GDB error text for the command
+        if_true: re-diagnose with it (next_actions)
+        if_false: re-diagnose with the error message of the failed action
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: inspect.diagnose_error
+        params: {error_text: "<GDB error text>", action_name: "control.command"}
+        purpose: re-diagnose with the GDB error text (often SES-03 or INIT-09)
+    success_criteria: the corrected command returns ok output
+    if_still_failing:
+      diagnose_next: [SES-03, INIT-09, INIT-06]
+      skill: s32debugger-error-resolution
+
+  - id: SES-02
+    name: gdb_died_after_startup
+    category: session
+    title: GDB exited during the session
+    since: "2.1.0"
+    layer: L4
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [inspect.gdb_client_status, control.command]
+      patterns:
+        - 'terminated unexpectedly after startup'
+    detection_signal:
+      - "inspect.gdb_client_status running=false, last_error 'GDB process terminated unexpectedly after startup'"
+    root_causes:
+      - GDB crash
+      - the GDB window was closed
+      - probe link lost
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=false and last_error set
+        if_true: clean up and restart (next_actions)
+        if_false: the client is alive; re-diagnose
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.stop_gdb
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: clean up the dead client registration
+        confirm_when: *last_client_gta
+      - order: 2
+        kind: mcp_action
+        action: control.start_gdb
+        params: {gdb_client_id: "{gdb_client_id}", gdb_path: "<gdb_path>", config_file: "<config_file>"}
+        purpose: restart the session
+    success_criteria: control.start_gdb returns connected=true; repeated deaths go to NET-12 / INIT-01
+    if_still_failing:
+      diagnose_next: [NET-12, INIT-01]
+      skill: s32debugger-error-resolution
+
+  - id: SES-03
+    name: symbols_missing
+    category: session
+    title: No symbols loaded
+    since: "2.1.0"
+    layer: L5
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: verified
+    match:
+      actions: [control.command]
+      patterns:
+        - 'No symbol table (?:is )?loaded'
+        - 'Function "[^"]+" not defined'
+    detection_signal:
+      - "'No symbol table is loaded'"
+      - breakpoints stay pending
+    root_causes:
+      - attach flow without symbol-file
+      - wrong ELF
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: control.transcript
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: symbol-file or file was never run in this session
+        if_true: load the symbols (next_actions)
+        if_false: diagnose INIT-09
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.command
+        params: {gdb_client_id: "{gdb_client_id}", command: "symbol-file <elf>"}
+        purpose: load the symbols of the running image
+      - order: 2
+        kind: mcp_action
+        action: control.command
+        params: {gdb_client_id: "{gdb_client_id}", command: "<break location>"}
+        purpose: set the breakpoints again
+    success_criteria: breakpoints resolve to addresses and symbolic stops show function names
+    if_still_failing:
+      diagnose_next: [INIT-09]
+      skill: s32debugger-error-resolution
+
+  - id: SES-04
+    name: source_path_warning
+    category: session
+    title: Source file not found at a stop
+    since: "2.1.0"
+    layer: L5
+    feasibility: NONE
+    retry_safe: true
+    destructive: false
+    blocking: false
+    pattern_status: provisional
+    match:
+      actions: [control.command]
+      patterns:
+        - '(?m)^\s*\d+\s+[^\n]*:\s*No such file or directory'
+    detection_signal:
+      - source lookup warning after a correct symbolic stop
+    root_causes:
+      - the build path differs from the host path
+    checks:
+      - id: C1
+        kind: user
+        description: Confirm the stop itself is correct (PC, function and line match) despite the warning
+    next_actions:
+      - order: 1
+        kind: user
+        purpose: report only; the workflow can continue
+        description: "Optionally map the build path with the GDB command 'set substitute-path <build_dir> <host_dir>'"
+    success_criteria: the workflow continues; the warning is reported as non-blocking
+    if_still_failing:
+      diagnose_next: []
+      skill: s32debugger-error-resolution
+
+  - id: SES-05
+    name: ccs_capture_mismatch
+    category: session
+    title: CCS output visible but captured empty
+    since: "2.1.0"
+    layer: L1
+    feasibility: AUTO
+    retry_safe: true
+    destructive: false
+    blocking: true
+    pattern_status: none
+    match:
+      actions: [control.run_ccs_tcl, control.ccs_command]
+    detection_signal:
+      - empty result / stdout for a display-oriented command
+    root_causes:
+      - display / puts output read from the wrong field
+    checks:
+      - id: C1
+        kind: user
+        description: Check whether the command is display-oriented (display / puts) rather than result-returning
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.ccs_command
+        params: {command: "<same command>"}
+        purpose: rerun and read the 'output' field of the response instead of 'result'
+      - order: 2
+        kind: skill
+        skill: s32debugger-ccs-run-tcl-script
+        purpose: use Tcl-side capture for one-shot scripts
+    success_criteria: the captured output shows the expected values
+    if_still_failing:
+      diagnose_next: [SES-06]
+      skill: s32debugger-ccs-run-tcl-script
+
+  - id: SES-06
+    name: ccs_command_failed
+    category: session
+    title: CCS command returned an error
+    since: "2.1.0"
+    layer: L1-L2
+    feasibility: DIAGNOSE
+    retry_safe: false
+    destructive: false
+    blocking: true
+    pattern_status: none
+    notes: CCS bridge errors (ok=false) surface as GDB_BUSY while defect D3 is open.
+    match:
+      actions: [control.ccs_command]
+      labels: [GDB_BUSY]
+    detection_signal:
+      - control.ccs_command response ok=false with an error (surfaces as GDB_BUSY, defect D3)
+    root_causes:
+      - Tcl error
+      - chain state
+      - wrong arguments
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: control.ccs_transcript
+        look_for: the Tcl error text of the failed command
+        if_true: re-diagnose with it (next_actions)
+        if_false: re-diagnose with the error message of the failed action
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: inspect.diagnose_error
+        params: {error_text: "<CCS error text>", action_name: "control.ccs_command"}
+        purpose: re-diagnose with the Tcl error text (often INIT-03, INIT-10 or ORD-08)
+    success_criteria: the corrected CCS command returns ok=true
+    if_still_failing:
+      diagnose_next: [INIT-03, INIT-10, ORD-08]
+      skill: s32debugger-ccs-interactive-session
+
+  - id: SES-07
+    name: interrupt_failed
+    category: session
+    title: Interrupt did not halt the target
+    since: "2.1.0"
+    layer: L4-L5
+    feasibility: GUARDED
+    retry_safe: false
+    destructive: true
+    blocking: true
+    pattern_status: none
+    match:
+      actions: [control.interrupt]
+      labels: [GDB_BUSY]
+    detection_signal:
+      - control.interrupt fails (both 'interrupt' and 'monitor halt')
+    root_causes:
+      - core unresponsive or in lockup
+      - probe link lost
+    checks:
+      - id: C1
+        kind: mcp_action
+        action: inspect.gdb_client_status
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: running=true and connected=true
+        if_true: GDB is alive; the core does not halt -> INIT-07 checks
+        if_false: diagnose SES-02
+      - id: C2
+        kind: mcp_action
+        action: control.transcript
+        params: {gdb_client_id: "{gdb_client_id}"}
+        look_for: both 'interrupt' and 'monitor halt' failed
+        if_true: next_actions
+        if_false: retry the interrupt
+    next_actions:
+      - order: 1
+        kind: mcp_action
+        action: control.interrupt
+        params: {gdb_client_id: "{gdb_client_id}"}
+        purpose: retry the interrupt once
+      - order: 2
+        kind: user
+        purpose: reset the target
+        description: Ask the user for a target reset or power-cycle
+        ask_user_first: true
+    success_criteria: control.interrupt returns ok and the core is halted
+    if_still_failing:
+      diagnose_next: [INIT-07, NET-12]
+      skill: s32debugger-error-resolution

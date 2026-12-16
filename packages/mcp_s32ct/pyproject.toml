@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxp-mcp-s32ct"
-version = "2.0.0"
+version = "2.1.0"
 description = "S32 Configuration Tools MCP server (search-first action surface over the headless launcher, .mex inspection, validation and GTM use-case bootstrap)"
 
 requires-python = ">=3.11,<3.15"
 dependencies = [
-  "nxp-mcp-shared>=2.0.0,<3",
+  "nxp-mcp-shared>=2.1.0,<3",
 ]
 
 [tool.setuptools]

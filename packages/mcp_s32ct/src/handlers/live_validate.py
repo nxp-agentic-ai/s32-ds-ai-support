@@ -9,13 +9,13 @@
 # license terms, then you may not retain, install, activate or otherwise
 # use the software.
 
-"""s32ct.validate for Clocks and Peripherals over the live session.
+"""s32ct.validate for Clocks, Peripherals and FFC over the live session.
 
-clocks.listProblems and periph.listProblems return the live Problems view in
-well under a second, against ~40 s for a launcher run. Pins and the other six
-tools have no live problem check, so they (and the default all-tools call)
-stay on the CLI. The result has the same shape as the CLI validate result:
-{valid, project_path, summary, tools: [...]}.
+clocks.listProblems, periph.listProblems and ffc.validate return the live
+problem list in well under a second, against ~40 s for a launcher run. Pins
+and the other tools have no live problem check, so they (and the default
+all-tools call) stay on the CLI. The result has the same shape as the CLI
+validate result: {valid, project_path, summary, tools: [...]}.
 """
 
 from __future__ import annotations
@@ -32,14 +32,18 @@ from nxp.mcp.s32ct.session import SessionError
 
 logger = logging.getLogger(MCP_SERVER_NAME)
 
-_LIVE_PROBLEM_METHODS = {
-    "Clocks": "clocks.listProblems",
-    "Peripherals": "periph.listProblems",
-}
-
 # The CLI counts SEVERE lines only, so warnings do not fail validation there.
 # Ask the live view for the same level.
 _MIN_LEVEL = "Error"
+
+# Live problem check per tool: (method, params). ffc.validate has no minLevel
+# parameter; it re-runs the FFC validation and reports errors only unless
+# includeWarnings is set, which already matches what the CLI counts.
+_LIVE_PROBLEM_METHODS: dict[str, tuple[str, dict[str, Any]]] = {
+    "Clocks": ("clocks.listProblems", {"minLevel": _MIN_LEVEL}),
+    "Peripherals": ("periph.listProblems", {"minLevel": _MIN_LEVEL}),
+    "FFC": ("ffc.validate", {}),
+}
 
 # Options only the CLI can honour.
 _CLI_ONLY = ("diff_against", "sdk_version", "s32ct_launcher", "launcher_ini")
@@ -61,12 +65,13 @@ def _render(problem: Any) -> str:
 
 
 def try_live_validate(params: dict[str, Any], session_manager: Any) -> Optional[dict[str, Any]]:
-    """Validate one Clocks / Peripherals project on the live session, or None."""
+    """Validate one Clocks / Peripherals / FFC project on the live session, or None."""
 
     tool = params.get("tool_name")
-    method = _LIVE_PROBLEM_METHODS.get(tool)
-    if method is None or any(params.get(key) for key in _CLI_ONLY):
+    live_check = _LIVE_PROBLEM_METHODS.get(tool)
+    if live_check is None or any(params.get(key) for key in _CLI_ONLY):
         return None
+    method, method_params = live_check
     proj = Path(params["project_path"])
     if not proj.is_file() or proj.suffix.lower() != ".mex":
         return None  # the CLI path reports a bad path in its usual shape
@@ -78,7 +83,7 @@ def try_live_validate(params: dict[str, Any], session_manager: Any) -> Optional[
     started = time.monotonic()
     try:
         live_routing.open_project(session, str(proj), params.get("on_open_config", "ask"))
-        raw = live_routing.call_live(session, method, minLevel=_MIN_LEVEL)
+        raw = live_routing.call_live(session, method, **method_params)
     except live_routing.LiveUnavailable as exc:
         logger.info("validate: server mode unavailable (%s); using the CLI.", exc)
         return None
@@ -90,7 +95,10 @@ def try_live_validate(params: dict[str, Any], session_manager: Any) -> Optional[
 
     problems = raw.get("problems", []) if isinstance(raw, dict) else list(raw or [])
     rendered = [_render(p) for p in problems]
-    valid = not rendered
+    # ffc.validate also returns an explicit verdict; never report PASS when
+    # the tool itself says the configuration is invalid.
+    reported_invalid = isinstance(raw, dict) and raw.get("valid") is False
+    valid = not rendered and not reported_invalid
     entry: dict[str, Any] = {
         "tool": tool,
         "valid": valid,

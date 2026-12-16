@@ -289,6 +289,25 @@
         "s32flashtool-read-rcon"
       ],
       "uri": "s32flashtool/s32flashtool-write-rcon/SKILL.md"
+    },
+    {
+      "name": "s32flashtool-create-flash-algorithm",
+      "role": "operation",
+      "modes": ["gui-rpc"],
+      "primary_actions": {
+        "gui-rpc": ["gui_launch"]
+      },
+      "destructive": false,
+      "read_only": false,
+      "confirmation_required": true,
+      "confirmation_phrase": "yes, update registry",
+      "discovery_first": true,
+      "companion_skills": ["s32flashtool-rpc-api", "s32ds-analyze-project"],
+      "validation_skills": [
+        "s32flashtool-get-flash-id",
+        "s32flashtool-upload-file-to-flash"
+      ],
+      "uri": "s32flashtool/s32flashtool-create-flash-algorithm/SKILL.md"
     }
   ]
 }

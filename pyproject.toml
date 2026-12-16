@@ -4,17 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxp-mcp"
-version = "2.0.0"
+version = "2.1.0"
 description = "S32 DS AI Support: meta-package for the NXP S32 tool MCP servers"
 requires-python = ">=3.11"
 dependencies = [
-  "nxp-mcp-compiler==2.0.0",
-  "nxp-mcp-s32ct==2.0.0",
-  "nxp-mcp-s32debugger==2.0.0",
-  "nxp-mcp-s32ds==2.0.0",
-  "nxp-mcp-s32flashtool==2.0.0",
-  "nxp-mcp-s32sdaf==2.0.0",
-  "nxp-mcp-s32trace==2.0.0"
+  "nxp-mcp-compiler==2.1.0",
+  "nxp-mcp-s32ct==2.1.0",
+  "nxp-mcp-s32debugger==2.1.0",
+  "nxp-mcp-s32ds==2.1.0",
+  "nxp-mcp-s32flashtool==2.1.0",
+  "nxp-mcp-s32sdaf==2.1.0",
+  "nxp-mcp-s32trace==2.1.0"
 ]
 
 # ---------------------------------------------------------------------------
@@ -34,11 +34,11 @@ packages = []
 # ---------------------------------------------------------------------------
 # External wheels bundled by "scripts/create_deploy_package.py --fetch-external"
 # (or taken from --whl-dir DIR), downloaded from the exact release tag below.
-# The tool packages require nxp-mcp-shared>=2.0.0,<3; keep "tag" inside
+# The tool packages require nxp-mcp-shared>=2.1.0,<3; keep "tag" inside
 # that range. One [[tool.nxp-mcp.external]] block per external repository.
 # ---------------------------------------------------------------------------
 [[tool.nxp-mcp.external]]
 source = "github-release"
 repo = "nxp-agentic-ai/mcp-core"
-tag = "v2.0.0"
+tag = "v2.1.0"
 packages = ["nxp-mcp-shared", "nxp-mcp-gateway", "nxp-mcp-knowledge"]

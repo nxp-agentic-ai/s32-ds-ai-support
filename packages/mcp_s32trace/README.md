@@ -22,7 +22,46 @@ Create and edit S32Trace configuration XML files from within the chat, without o
 | `configurator.configure_core` | Enable/disable a core and set its tracing options |
 | `configurator.configure_soc_module` | Configure a funnel or other SoC module |
 
+## Capture actions (`capture.*`)
+
+Run an S32Trace capture end-to-end from the command line - no S32Trace GUI
+required. Wraps the native `tc2.config`, `tmc.probe.armv8`, and `tc2.decoder`
+command-line tools shipped with S32 Design Studio.
+
+| Action | What it does |
+|---|---|
+| `capture.start` | Arm/start trace generators on the live target (`tc2.config -c <cfg>`); mirrors the GUI's "Start Trace" button |
+| `capture.probe` | Read the raw trace buffer off the target (`tmc.probe.armv8 -c <cfg> -o <out>`) |
+| `capture.stop` | Disable all trace generators (`tc2.config -d`); mirrors the GUI's "Stop Trace" button; idempotent |
+| `capture.decode` | Decode a raw capture into the Trace-view CSV (`tc2.decoder -i <in> -o <out> -t <tc2_xml>`) consumed by `analysis.load_trace` |
+| `capture.status` | Report this server's local in-memory capture state (active flag, config path, timestamps, last error) |
+
+### End-to-end headless flow
+
+```
+configurator.create_from_template -> configure_* edits   (build the config XML)
+  -> capture.start      (arm the target via tc2.config -c)
+  -> run the program under test, e.g. via mcp_s32debugger
+  -> capture.probe      (read the raw buffer via tmc.probe.armv8)
+  -> capture.stop        (disable generators via tc2.config -d)
+  -> capture.decode      (decode raw capture -> Trace-view CSV via tc2.decoder)
+  -> analysis.load_trace (load the CSV + ELF and start querying the trace)
+```
+
+### Native tool locations
+
+The native binaries live under:
+
+```
+<S32DS install>/eclipse/plugins/com.nxp.s32ds.sa.native.<os>.<arch>_<version>/target/bin/
+```
+
+`capture.*` actions resolve the S32DS installation the same way as the
+`configurator.*` actions: an explicit per-call `s32ds_installation_path`
+parameter takes priority, then the path resolved at server startup.
+
 ## Analysis actions (`analysis.*`)
+
 
 Analyze a decoded S32Trace capture (Trace view CSV + ELF + optional source tree) and answer questions about instruction addresses, timing, hot functions, and code quality - all without opening S32DS.
 

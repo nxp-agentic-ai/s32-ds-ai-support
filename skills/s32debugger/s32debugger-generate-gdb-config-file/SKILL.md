@@ -11,7 +11,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32debugger
   depends_on: '[s32debugger-discover-installation, s32debugger-navigate-installation, s32debugger-resolve-core-name-from-context, s32debugger-resolve-gdb-variant]'
   tags: '[s32debugger, config, generation]'
@@ -64,7 +64,11 @@ Fallback: closest grounded example only with explicit explanation and approval
 
 ```
 Need: probe_ip, soc_name, core_name, core_id, cluster_id, lockstep,
-      file_debug, init_script, ports, reset/security/lifecycle options
+      file_debug, init_script, reset/security/lifecycle options
+Mandatory: port (JSON-RPC bridge port) - no default, blocks generation.
+           Read the template transport ports first (_GDB_SERVER_PORT,
+           _CCS_PORT), then derive bridge port = _GDB_SERVER_PORT + 1
+           within 45000-45099, distinct from _GDB_SERVER_PORT and _CCS_PORT.
 ```
 
 ### 4. Generate the `.txt` artifact with the dedicated action
@@ -88,6 +92,13 @@ Output: generated GDB config file path (with REST bridge embedded) for later deb
   the output artifact.
 - Resolve authoritative family-context values first when `core_name`,
   `soc_name`, or init-sensitive inputs are uncertain.
+- Read the template transport ports (`_GDB_SERVER_PORT`, `_CCS_PORT`) BEFORE
+  choosing the bridge port; they already exist in the template and are known in
+  time to avoid a collision.
+- `port` (JSON-RPC bridge port) is MANDATORY and has no default. Derive it as
+  `bridge_port = _GDB_SERVER_PORT + 1` within the `45000-45099` range, distinct
+  from `_GDB_SERVER_PORT` and `_CCS_PORT`, or take it from the user. Never
+  fabricate an arbitrary value and never reuse `_GDB_SERVER_PORT` or `_CCS_PORT`.
 - Preserve any target transport ports emitted by the generated config so the
   chosen bridge port stays distinct from them.
 
@@ -129,8 +140,9 @@ Output: generated GDB config file path (with REST bridge embedded) for later deb
    values are resolved when needed.
 3. Verify the generation path uses `generate.gdb_config_file`.
 4. Verify the returned path is described as the generated GDB config artifact.
-5. Verify the response preserves any generated target transport ports that the
-   bridge port must not reuse.
+5. Assert the chosen bridge port does not collide: `bridge_port != _GDB_SERVER_PORT`
+   and `bridge_port != _CCS_PORT`, and it lies within `45000-45099`. A collision
+   MUST fail validation here, not pass silently.
 6. Verify the response explains the intended next-step handoff to the
    downstream `control.start_gdb` flow without performing it here.
 7. Return the selected template, exact-vs-fallback status, key overrides,

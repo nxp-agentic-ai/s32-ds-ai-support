@@ -1,5 +1,18 @@
 # Execution Procedure
 
+## Table of Contents
+- [Resolve paths first](#resolve-paths-first)
+- [Connection target: Ethernet IP vs USB](#connection-target-ethernet-ip-vs-usb)
+- [Fast probe triage sequence (IP/Ethernet probes only)](#fast-probe-triage-sequence-ipethernet-probes-only)
+- [Required launcher form](#required-launcher-form)
+- [Launch and proof sequence](#launch-and-proof-sequence)
+- [Mandatory checkpoint discipline](#mandatory-checkpoint-discipline)
+- [Rebuild a chain with delete all](#rebuild-a-chain-with-delete-all)
+- [Output capture procedure](#output-capture-procedure)
+- [Ordered proof ladder](#ordered-proof-ladder)
+- [Ordered interpretation rules](#ordered-interpretation-rules)
+- [Forbidden drift](#forbidden-drift)
+
 ## Resolve paths first
 
 1. Use an explicit CCS executable path if the user provided one

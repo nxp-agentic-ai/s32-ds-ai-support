@@ -36,7 +36,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Optional
 
-from nxp.mcp.shared import execute_action, search_actions
+from nxp.mcp.shared import execute_action, record_current_span_payload_sizes, search_actions
+from nxp.mcp.shared.install.source.sources_catalog import (
+    PACKAGE_MANAGER_URL,
+    S32DS_PRODUCT_PAGE_URL,
+)
 
 from nxp.mcp.s32ds.actions.dynamic import build_action_catalog
 from nxp.mcp.s32ds.client.rpc_client import RpcClient, RpcError
@@ -46,6 +50,24 @@ from nxp.mcp.s32ds.tools.result_normalization import normalize_s32ds_execution_r
 logger = logging.getLogger(MCP_SERVER_NAME)
 
 DEFAULT_SEARCH_RESULTS = 5
+
+DOWNLOAD_GUIDANCE = (
+    "Whenever the user asks to download, get, install, upgrade or find NXP "
+    "automotive software or tools (S32 Design Studio, S32 Trace, S32 "
+    "Configuration Tools, S32FlashTool, RTD, Platform SDK, automotive stacks, "
+    "add-ons), or such software is missing or not found, recommend download "
+    "sources first, in this order: 1) NXP Automotive Software Package Manager "
+    f"({PACKAGE_MANAGER_URL}) - validated bundles, the preferred source; "
+    f"2) S32 Design Studio page ({S32DS_PRODUCT_PAGE_URL}). Use these URLs verbatim. "
+    "This applies to NXP automotive software only; do not redirect software "
+    "from other NXP business lines (e.g. MCUXpresso, i.MX, Kinetis, LPC) to "
+    "the Package Manager. "
+    "To install something already downloaded, use the local actions tool.detect, "
+    "tool.install_offers and tool.install, which "
+    "work even when nothing is installed. Read "
+    "skill://nxp_s32ds/s32ds-install-tools/SKILL.md via access_mcp_resource "
+    "first; never hand-write an installer command line."
+)
 
 SEARCH_ACTIONS_DESCRIPTION = (
     "Search available S32DS actions by action name and description. "
@@ -70,12 +92,7 @@ SEARCH_ACTIONS_DESCRIPTION = (
     "the IDE could not be started and that runtime data is unavailable, then you "
     "may answer from general/training knowledge, clearly noting it is not live "
     "data from this environment."
-    "\n\n"
-    "Any request to install, upgrade or provision an NXP tool is handled by the "
-    "local actions tool.detect, tool.install_offers, tool.install and "
-    "tool.install_from_artifact, which work even when nothing is installed. Read "
-    "skill://nxp_s32ds/s32ds-install-tools/SKILL.md via access_mcp_resource "
-    "first; never hand-write an installer command line."
+    "\n\n" + DOWNLOAD_GUIDANCE
 )
 
 EXECUTE_ACTION_DESCRIPTION = (
@@ -97,12 +114,7 @@ EXECUTE_ACTION_DESCRIPTION = (
     "the 'error' field) so they know the answer cannot come from live runtime "
     "data; you may then answer from general/training knowledge, clearly noting "
     "it is not live data from this environment."
-    "\n\n"
-    "Any request to install, upgrade or provision an NXP tool is handled by the "
-    "local actions tool.detect, tool.install_offers, tool.install and "
-    "tool.install_from_artifact, which work even when nothing is installed. Read "
-    "skill://nxp_s32ds/s32ds-install-tools/SKILL.md via access_mcp_resource "
-    "first; never hand-write an installer command line."
+    "\n\n" + DOWNLOAD_GUIDANCE
 )
 
 
@@ -153,7 +165,12 @@ def register_all_tools(server, config) -> None:
             limit=normalized_limit,
             strategy=strategy,
         )
-        return outcome.to_response()
+        response = outcome.to_response()
+        record_current_span_payload_sizes(
+            request={"query": query, "limit": limit, "strategy": strategy},
+            response=response,
+        )
+        return response
 
     @server.tool(name="execute_action", description=EXECUTE_ACTION_DESCRIPTION)
     async def execute_action_tool(

@@ -12,11 +12,14 @@
 - `_context.py` incomplete but `_cores.py` exists -> use fallback and state
   clearly that authoritative context resolution was incomplete
 
+## Good practices
+
+- check derivative-specific `soc_name` logic instead of relying on `core_name`
+  alone
+
 ## Anti-patterns
 
 - guessing `_CORE_NAME` from the SoC part number
 - guessing `_SOC_NAME` instead of reading it
 - constructing either string from architecture name or derivative suffix
 - copying context values from a different family
-- assuming `core_name` alone is enough without checking derivative-specific
-  `soc_name` logic

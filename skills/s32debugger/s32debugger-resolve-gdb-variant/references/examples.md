@@ -8,9 +8,12 @@
 - `R52_0` -> family `R52`, instance `R52_0`, variant `arm32`
 - only SoC given, no target core -> ask for the exact core instead of guessing
 
+## Good practices
+
+- check the supported mapping before selecting `arm64` for an `A*` core
+
 ## Anti-patterns
 
-- inferring `arm64` from any `A*` core without checking the supported mapping
 - selecting the GDB variant from the SoC family instead of the target core
   family
 - throwing away an explicit instance name too early

@@ -21,17 +21,14 @@ Extension point: to expose a new static action, implement it as an
 """
 
 from nxp.mcp.shared.detect import build_detect_action
-from nxp.mcp.shared.install import INSTALL_PROVIDERS, build_install_actions
+from nxp.mcp.shared.install import NsisProvider, build_install_actions
 
-# Importing the package registers the S32DS install providers.
-import nxp.mcp.s32ds.install  # noqa: F401
+from ..install import S32dsP2Provider, S32dsProvider
 
 from .start_tool import START_TOOL_ACTION
 
 DETECT_ACTION = build_detect_action()
-
-INSTALL_ACTIONS = build_install_actions(INSTALL_PROVIDERS)
-
+INSTALL_ACTIONS = build_install_actions(S32dsProvider, S32dsP2Provider, NsisProvider)
 STATIC_ACTIONS = (START_TOOL_ACTION, DETECT_ACTION, *INSTALL_ACTIONS)
 
 __all__ = ["STATIC_ACTIONS", "START_TOOL_ACTION", "DETECT_ACTION", "INSTALL_ACTIONS"]

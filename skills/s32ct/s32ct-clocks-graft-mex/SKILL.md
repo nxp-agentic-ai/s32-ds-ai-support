@@ -20,7 +20,7 @@ license: LA_OPT_Online Code Hosting NXP_Software_License
 allowed-tools: Read, Write, Edit, Grep, Bash(python:*)
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-clocks-info, s32ct-distributions]'
   tags: '[s32ct, configuration-tools, graft, mex-authoring, headless, clocks]'
@@ -121,6 +121,11 @@ adapt, validate" workflow applied to the Clocks tool.
        --name EMIOS_CLK   --select AIPS_PLAT_CLK ^
        --out  project.final.mex
    ```
+
+   `--name` / `--select` must be plain identifiers (letters, digits,
+   `_`), `--out` must be a `.mex` file, and the edited document is
+   verified to equal the input plus the new entries before it is
+   written. Any violation exits `2` and writes nothing.
 
 Full workflows (A / B / C), setting-id conventions, and the preset
 tables are in `references/`.

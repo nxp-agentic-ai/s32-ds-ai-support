@@ -71,8 +71,21 @@ from nxp.mcp.s32trace.impl.configurator import (
     configure_soc_module as _configure_soc_module,
     ConfiguratorValidationError,
 )
+from nxp.mcp.s32trace.impl.capture import (
+    CaptureError,
+    start_capture as _start_capture,
+    stop_capture as _stop_capture,
+    probe_capture as _probe_capture,
+    decode_capture as _decode_capture,
+)
+from nxp.mcp.s32trace.server.capture_session_manager import (
+    S32TraceCaptureSessionManager,
+    CAPTURE_STATE,
+)
+
 
 _HANDLER_ERROR_CODE = -32002
+
 
 
 def _validation_err(exc: ConfiguratorValidationError) -> ActionExecutionError:
@@ -1066,3 +1079,156 @@ async def performance_get_source(
             "ACTION_FAILED",
             error_details={"message": str(exc)},
         ) from exc
+
+
+# ---------------------------------------------------------------------------
+# Capture control handlers
+# ---------------------------------------------------------------------------
+#
+# These wrap the native tc2.config / tmc.probe.armv8 / tc2.decoder binaries
+# shipped with S32DS (see impl/capture.py for the verified CLI contracts).
+# Capture state (whether a capture is currently armed) is tracked in the
+# module-level CAPTURE_STATE singleton since there is no long-running
+# process to own per gdb-client the way S32Debugger's GTA/GDB are tracked.
+
+def _resolve_capture_installation_path(
+    params: dict[str, Any], session_manager: S32TraceSessionManager | None
+) -> str:
+    """Resolve the installation path for capture actions.
+
+    Precedence: explicit per-call 's32ds_installation_path' param, then the
+    path already resolved into CAPTURE_STATE (seeded from the server's
+    session_manager at registration time), then the plain session_manager
+    installation_path (covers the case where CAPTURE_STATE was never seeded).
+    """
+    explicit = params.get("s32ds_installation_path")
+    if explicit:
+        return explicit
+    if CAPTURE_STATE.installation_path:
+        return CAPTURE_STATE.installation_path
+    sm = _require_session_manager(session_manager)
+    return _resolve_installation_path(params, sm)
+
+
+async def capture_start(
+    params: dict[str, Any],
+    session_manager: S32TraceSessionManager | None = None,
+) -> Any:
+    try:
+        path = _resolve_capture_installation_path(params, session_manager)
+        result = await _start_capture(
+            path,
+            params["config_path"],
+            windows=CAPTURE_STATE.windows,
+            timeout_s=params.get("timeout_s", 60.0),
+        )
+        if result.get("success"):
+            CAPTURE_STATE.mark_started(params["config_path"])
+        else:
+            CAPTURE_STATE.mark_error(result.get("stderr") or "start_capture failed")
+        return result
+    except CaptureError as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+    except Exception as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "ACTION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+
+
+async def capture_stop(
+    params: dict[str, Any],
+    session_manager: S32TraceSessionManager | None = None,
+) -> Any:
+    try:
+        path = _resolve_capture_installation_path(params, session_manager)
+        result = await _stop_capture(
+            path,
+            windows=CAPTURE_STATE.windows,
+            timeout_s=params.get("timeout_s", 60.0),
+        )
+        CAPTURE_STATE.mark_stopped()
+        if not result.get("success"):
+            CAPTURE_STATE.mark_error(result.get("stderr") or "stop_capture failed")
+        return result
+    except CaptureError as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+    except Exception as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "ACTION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+
+
+async def capture_probe(
+    params: dict[str, Any],
+    session_manager: S32TraceSessionManager | None = None,
+) -> Any:
+    try:
+        path = _resolve_capture_installation_path(params, session_manager)
+        return await _probe_capture(
+            path,
+            params["config_path"],
+            params["output_file"],
+            windows=CAPTURE_STATE.windows,
+            timeout_s=params.get("timeout_s", 60.0),
+        )
+    except CaptureError as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+    except Exception as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "ACTION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+
+
+async def capture_decode(
+    params: dict[str, Any],
+    session_manager: S32TraceSessionManager | None = None,
+) -> Any:
+    try:
+        path = _resolve_capture_installation_path(params, session_manager)
+        return await _decode_capture(
+            path,
+            params["input_file"],
+            params["output_file"],
+            params["tc2_xml"],
+            windows=CAPTURE_STATE.windows,
+            timeout_s=params.get("timeout_s", 60.0),
+        )
+    except CaptureError as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "PRECONDITION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+    except Exception as exc:
+        raise ActionExecutionError(
+            _HANDLER_ERROR_CODE,
+            "ACTION_FAILED",
+            error_details={"message": str(exc)},
+        ) from exc
+
+
+async def capture_status(
+    params: dict[str, Any],
+    session_manager: S32TraceSessionManager | None = None,
+) -> Any:
+    return CAPTURE_STATE.describe()
+
+

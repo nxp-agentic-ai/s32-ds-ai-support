@@ -14,7 +14,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-cli]'
   tags: '[s32ct, headless, configuration-tools, facade, quadspi, code-generation]'
@@ -44,6 +44,14 @@ Do **not** use this skill for:
 - Cross-tool operations combining flags from multiple tools -> use
   `s32ct-cli` (s32ct.configure_cli).
 - IVT / DCD binary handling - use the matching facade.
+
+## Prefer the live session when one is running
+
+Check `jsonrpc_available` on a `nxp_s32ct_search_actions` response:
+- `true` and `quadspi.*` actions listed -> use `s32ct-quadspi-live`
+  (`quadspi.listRegisters`, `quadspi.setRegister`, `quadspi.setSetting`,
+  `quadspi.validate`, `quadspi.exportImage`) on the open configuration.
+- `false`, or a binary import (`-ImportBin`) is needed -> use this facade.
 
 ## Available Capabilities
 
@@ -139,3 +147,4 @@ Same as `s32ct-cli`:
 - `s32ct-distributions` - launcher selection.
 - `s32ct-ivt-facade`, `s32ct-dcd-facade` - related binary-import tool
   facades.
+- `s32ct-quadspi-live` - the same tool over live JSON-RPC.

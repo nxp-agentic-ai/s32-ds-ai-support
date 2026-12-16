@@ -39,6 +39,10 @@ from nxp.mcp.shared.install import (
 # installed are reported in the result, taken from the site's own metadata.
 UPDATE_SITE_COMPONENT = "s32ds_update_site"
 
+# Tools that also ship as standalone installers but are installed into S32DS
+# through their update site by default.
+P2_DEFAULT_COMPONENTS = ("s32debugger", "s32flashtool")
+
 
 class S32dsP2Provider(P2UpdateSiteProvider):
     """Install any Eclipse update site into an existing S32 Design Studio."""
@@ -61,15 +65,17 @@ class S32dsP2Provider(P2UpdateSiteProvider):
         return True
 
     def offers(self) -> tuple[InstallOffer, ...]:
-        return (
+        return tuple(
             InstallOffer(
-                component=UPDATE_SITE_COMPONENT,
+                component=component,
                 provider=self.PROVIDER,
                 method=InstallMethod.P2_UPDATE_SITE,
                 delivery=InstallDelivery.INTO_S32DS,
                 display_name=self.DISPLAY_NAME,
                 requires_existing_s32ds=True,
                 notes=self.NOTES,
-                rank=10,
-            ),
+                # The generic site offer wins when an artifact is routed by shape.
+                rank=10 if component == UPDATE_SITE_COMPONENT else 11,
+            )
+            for component in (UPDATE_SITE_COMPONENT, *P2_DEFAULT_COMPONENTS)
         )

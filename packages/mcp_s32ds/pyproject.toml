@@ -4,17 +4,17 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nxp-mcp-s32ds"
-version = "2.0.0"
+version = "2.1.0"
 description = """
 An MCP server that gives AI assistants deep, hands-on integration with NXP S32 Design Studio IDE - full IDE remote control, build, and debug.
 
 Whenever the user asks something that could be answered by the live IDE runtime - e.g. installed toolchains/compilers, SDKs, debuggers, cores, processors, workspace projects, build configs, or debug/launch configurations - follow this flow before answering: (1) call search_actions to look for a matching live IDE action; (2) if the IDE is not reachable yet, call the start_tool action to bring it up, then retry search_actions; (3) if start_tool reports status=\"failed\", tell the user the IDE could not be started so runtime data is unavailable; (4) only after exhausting the live IDE path, answer from general/training knowledge and clearly note that it is not live data from this environment.
 
-Any request to install, upgrade or provision an NXP tool is handled by the local actions tool.detect, tool.install_offers, tool.install and tool.install_from_artifact, which work even when nothing is installed. Read skill://nxp_s32ds/s32ds-install-tools/SKILL.md via access_mcp_resource first; never hand-write an installer command line.
+Any request to install, upgrade or provision an NXP tool is handled by the local actions tool.detect, tool.install_offers and tool.install, which work even when nothing is installed. Read skill://nxp_s32ds/s32ds-install-tools/SKILL.md via access_mcp_resource first; never hand-write an installer command line.
 """
 requires-python = ">=3.11,<3.15"
 dependencies = [
-  "nxp-mcp-shared>=2.0.0,<3",
+  "nxp-mcp-shared>=2.1.0,<3",
 ]
 
 [tool.setuptools]

@@ -12,6 +12,7 @@
 import json
 from typing import Any
 
+from nxp.mcp.s32debugger.server.error_taxonomy import safe_hint
 from nxp.mcp.shared.action import ActionExecutionError, errors
 
 
@@ -27,7 +28,12 @@ from nxp.mcp.shared.action import ActionExecutionError, errors
 _FAILURE_PREFIXES = ("Error:", "Failed to", "HTTPError", "URLError", "Traceback")
 
 
-def normalize_s32debugger_execution_result(raw: Any) -> Any:
+def normalize_s32debugger_execution_result(raw: Any, *, action_name: str | None = None) -> Any:
+    """Shape a raw handler result; failure strings become ACTION_FAILED errors.
+
+    action_name is optional and only sharpens the error-taxonomy hint that is
+    attached (additively) to failures and to JSON results carrying an 'error'.
+    """
     if isinstance(raw, (dict, list, int, float, bool)) or raw is None:
         return raw
 
@@ -46,17 +52,33 @@ def normalize_s32debugger_execution_result(raw: Any) -> Any:
         return {"message": raw}
 
     if text.startswith(_FAILURE_PREFIXES):
+        details: dict[str, Any] = {"message": raw}
+        hint = safe_hint(error_text=raw, error_label="ACTION_FAILED", action_name=action_name)
+        if hint is not None:
+            details["taxonomy_hint"] = hint
         raise ActionExecutionError(
             errors.FORWARD_ERROR,
             errors.ErrorLabel.ACTION_FAILED,
-            error_details={"message": raw},
+            error_details=details,
             error_type=str(errors.ErrorType.TOOL_EXECUTION_ERROR),
         )
 
     if text[0] in "[{":
         try:
-            return json.loads(text)
+            parsed = json.loads(text)
         except json.JSONDecodeError:
             pass
+        else:
+            # Structured results (for example control.run_ccs_tcl) may report a
+            # failure in an 'error' field while still succeeding at the action
+            # level; attach a hint without changing the existing keys.
+            if isinstance(parsed, dict) and isinstance(parsed.get("error"), str) and "taxonomy_hint" not in parsed:
+                # No error_label is passed on purpose: the action itself
+                # succeeded, so there is no outer error label; the inner
+                # 'error' string is matched by its text and the action name.
+                hint = safe_hint(error_text=parsed["error"], action_name=action_name)
+                if hint is not None:
+                    parsed["taxonomy_hint"] = hint
+            return parsed
 
     return {"message": raw}

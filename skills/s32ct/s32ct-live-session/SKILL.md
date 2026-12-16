@@ -12,14 +12,14 @@ description: >
   `framework.getMex`), creating a configuration
   (`framework.createConfiguration`), code regeneration
   (`framework.updateCode`), and the per-tool verification loop via
-  `*.listProblems`. Use the `s32ct-*-facade` skills instead when no instance is
+  `*.listProblems` / `ffc.validate`. Use the `s32ct-*-facade` skills instead when no instance is
   running and the work must go through the headless CLI. Keywords: live
   session, running instance, JSON-RPC, rpc.discover, serverMode, framework.*,
   listProblems, `.mex`.
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "2.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-cli]'
   tags: '[s32ct, jsonrpc, live-session, configuration-tools, workflow]'
@@ -44,7 +44,7 @@ Every S32CT action reports which mode it runs in:
 
 | Mode | Meaning | Names |
 |------|---------|-------|
-| `jsonrpc_live` | Forwarded to the running instance; acts on the currently open configuration. PREFERRED. | `framework.*`, `pins.*`, `clocks.*`, `periph.*`, `ivt.*`, `asr.*` |
+| `jsonrpc_live` | Forwarded to the running instance; acts on the currently open configuration. PREFERRED. | `framework.*`, `pins.*`, `clocks.*`, `periph.*`, `ffc.*`, `ivt.*`, `dcd.*`, `quadspi.*`, `boot.*`, `asr.*` |
 | `cli_headless` | Served by the MCP server via the headless launcher or by parsing files on disk. FALLBACK. | `s32ct.*` |
 
 Prefer `jsonrpc_live` whenever an instance is reachable. Fall back to the
@@ -60,7 +60,7 @@ honoured live. The response `execution_mode` says which path ran.
 | Action | Runs live when | Otherwise |
 |--------|----------------|-----------|
 | `s32ct.generate_code` | `tool_name` is Pins, Clocks or Peripherals, `export_kind` is `ExportSrc`, no `sdk_version` / launcher override | CLI |
-| `s32ct.validate` | `tool_name` is Clocks or Peripherals, no `diff_against` / `sdk_version` / launcher override | CLI (Pins, the other tools, all tools at once) |
+| `s32ct.validate` | `tool_name` is Clocks, Peripherals or FFC, no `diff_against` / `sdk_version` / launcher override | CLI (Pins, the other tools, all tools at once) |
 | `s32ct.configure_clocks` / `configure_cli` with `tool_name=Clocks` | only `set_values` / `get_values` are given | CLI |
 
 The CLI is also used when the method is missing on an older install
@@ -168,6 +168,13 @@ Resolve identifiers with one targeted read before writing; do not guess ids.
 | Clocks | `clocks.listConfigs`, `clocks.listSettings` | `clocks.getSetting` | `clocks.setSetting` |
 | Pins | `pins.listPeripheralSignals`, `pins.listSignalPins`, `pins.listRoutedPins` | `pins.getPinProperties` | `pins.routePinSignal`, `pins.setPinProperty`, `pins.autoRoute` |
 | Peripherals | `periph.listAllComponents`, `periph.listChildren`, `periph.listFunctionalGroups` | `periph.getSetting` | `periph.addInstance`, `periph.setSetting`, `periph.addArrayItem` |
+| FFC | `ffc.listSubsystems`, `ffc.listCohorts`, `ffc.listResources` | `ffc.showCohort` | `ffc.createCohort`, `ffc.setCohortName`, `ffc.setCohortManager`, `ffc.allocateResources`, `ffc.deallocateResources`, `ffc.removeCohort`, `ffc.importConfiguration` |
+| IVT | `ivt.listPointers`, `ivt.listSettings` | `ivt.getSetting` | `ivt.setPointer`, `ivt.setSetting`, `ivt.importBlobImage` (see `s32ct-ivt-live`) |
+| DCD / DCF / DCA | `dcd.getImage`, `dcd.listCommands`, `dcd.listSettings` | `dcd.getCommand`, `dcd.getSetting` | `dcd.addCommand`, `dcd.setCommand`, `dcd.setSetting` (see `s32ct-dcd-live`) |
+| QuadSPI | `quadspi.getImage`, `quadspi.listRegisters`, `quadspi.listSettings` | `quadspi.getRegister`, `quadspi.getSetting` | `quadspi.setRegister`, `quadspi.setSetting` (see `s32ct-quadspi-live`) |
+
+The FFC methods have their own ordering rules and partial-result fields. See
+`s32ct-ffc-live-session`.
 
 Several write methods already return the updated Problems view, so a separate
 verification call is often unnecessary for a single edit.
@@ -179,7 +186,9 @@ nxp_s32ct_execute_action(action_name="clocks.listProblems", params={})
 ```
 
 Use the `*.listProblems` method of the tool you touched
-(`clocks.listProblems`, `pins.listProblems`, `periph.listProblems`). Place one
+(`clocks.listProblems`, `pins.listProblems`, `periph.listProblems`, `ivt.listProblems`, `dcd.listProblems`,
+`quadspi.listProblems`). FFC uses
+`ffc.validate` instead (`{valid, errorCount, problems}`). Place one
 verification step at the end of a batch of edits rather than after every field.
 
 ### 5. Persist and regenerate
@@ -194,7 +203,10 @@ nxp_s32ct_execute_action(action_name="framework.updateCode", params={})   # rege
 - `framework.getMex` is the read-only alternative: it returns or writes the
   `.mex` XML without touching the current file or the dirty flag.
 - Per-tool exports are also available: `clocks.exportCode`,
-  `pins.exportCode`, `periph.exportCode`.
+  `pins.exportCode`, `periph.exportCode`, and `ffc.exportConfiguration`
+  (FFC ARXML / JSON / MEX / binary). The boot tools export images
+  instead: `ivt.exportIvtImage`, `ivt.exportBlobImage`, `dcd.exportImage`,
+  `quadspi.exportImage`.
 
 ## Guardrails
 
@@ -206,6 +218,9 @@ nxp_s32ct_execute_action(action_name="framework.updateCode", params={})   # rege
 - `framework.loadMex` replaces the open configuration; unsaved work is lost.
 - `framework.saveMex` overwrites the `.mex` on disk.
 - `*.resetToDefault` discards the current settings of that tool.
+- `ffc.removeCohort`, `ffc.deallocateResources` and `ffc.importConfiguration`
+  discard FFC content. `ffc.exportConfiguration` with `overwrite: true`
+  replaces files.
 - `framework.updateCode` and the `*.exportCode` methods overwrite generated
   sources in the output location.
 - `framework.exit` and `s32ct.server_stop` stop a `-serverMode` instance. Both
@@ -253,6 +268,10 @@ nxp_s32ct_execute_action(action_name="framework.updateCode", params={})   # rege
 - `s32ct-cli` - the generic headless dispatcher (fallback surface).
 - `s32ct-pins-facade`, `s32ct-clocks-facade`, `s32ct-peripherals-facade` -
   headless per-tool facades; each notes the live methods to prefer instead.
+- `s32ct-ffc-live-session` - FFC cohorts, resource allocation, validation and
+  export over the live `ffc.*` methods.
 - `s32ct-pins-info`, `s32ct-clocks-info`, `s32ct-peripherals-info` -
   read-only `.mex` inspection on disk.
+- `s32ct-ivt-live`, `s32ct-dcd-live`, `s32ct-quadspi-live` - the boot tools
+  (IVT, DCD / DCF / DCA, QuadSPI) over live JSON-RPC.
 - `s32ct-distributions` - launcher selection for the headless path.

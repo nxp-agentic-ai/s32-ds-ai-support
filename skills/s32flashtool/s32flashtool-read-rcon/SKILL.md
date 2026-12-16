@@ -4,7 +4,7 @@ description: Read the RCON/EEPROM region from a supported NXP S32 device using e
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32flashtool
   depends_on: '["s32flashtool-agent-rules-minimal", "s32flashtool-workflow-index", "s32flashtool-rpc-api"]'
   tags: '["s32flashtool", "cli", "gui", "rpc", "rcon", "eeprom", "read", "read-only"]'
@@ -120,6 +120,7 @@ Before reading RCON/EEPROM, ensure:
 - Search indexed documentation for board-specific RCON usage and boot configuration notes.
 - If needed, read MCUID first to help confirm the processor family.
 - If the port is not known, discover it before reading.
+- Initialization is typically required before the final action.
 
 ## Required inputs
 

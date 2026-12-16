@@ -42,6 +42,11 @@ Use:
 For read-to-file also include:
 - `filePath`
 
+## Conditional payload fields
+- `secureTargetPath`: Include `secureTargetPath` in the RPC payload only when the user 
+  indicates (explicitly or by clear implication) that a secure target processor is being 
+  used, or when the user provides a secure target path. Omit the field entirely otherwise.
+
 ## GUI payload example: read to console
 ```json
 {

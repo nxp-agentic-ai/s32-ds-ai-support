@@ -44,7 +44,7 @@ import threading
 from typing import Any, Optional
 
 
-from nxp.mcp.shared import execute_action, search_actions
+from nxp.mcp.shared import execute_action, record_current_span_payload_sizes, search_actions
 
 from nxp.mcp.s32ct.actions.rpc_dynamic import (
     EXECUTION_MODE_CLI,
@@ -80,8 +80,10 @@ SEARCH_ACTIONS_DESCRIPTION = (
     "live methods are discovered dynamically and are the RECOMMENDED surface - "
     "they operate on the live open configuration (e.g. framework.loadMex, "
     "framework.saveMex, pins.routePinSignal, clocks.setSetting, "
-    "periph.setSetting, periph.exportCode). Prefer these live JSON-RPC methods "
-    "when they are present. The headless-CLI actions (s32ct.configure_*, "
+    "periph.setSetting, periph.exportCode, ffc.createCohort, "
+    "ffc.allocateResources, ffc.exportConfiguration). Prefer these live "
+    "JSON-RPC methods when they are present. The headless-CLI actions "
+    "(s32ct.configure_*, "
     "s32ct.generate_code, s32ct.validate, ...) are a FALLBACK used when no live "
     "instance is reachable or for read-only/offline queries (s32ct.inspect_*, "
     "s32ct.lookup_*, s32ct.env_*, s32ct.sanitize) that parse files on disk. "
@@ -125,7 +127,8 @@ EXECUTE_ACTION_DESCRIPTION = (
     "\n\n"
     "Two action families exist: live JSON-RPC methods forwarded to a running "
     "S32CT instance (dotted names such as framework.loadMex, "
-    "pins.routePinSignal, clocks.setSetting - PREFERRED when available), and "
+    "pins.routePinSignal, clocks.setSetting, ffc.allocateResources - PREFERRED "
+    "when available), and "
     "headless-CLI fallback actions served by this MCP server (s32ct.configure_*, "
     "s32ct.generate_code, s32ct.validate, s32ct.inspect_*, s32ct.lookup_*, "
     "s32ct.gtm_*, s32ct.sanitize, s32ct.env_*). Params are validated against the "
@@ -458,6 +461,10 @@ def register_s32ct_search_tools(server, config) -> None:
             response.update(
                 _session_decision_payload(registry, registry.resolve_port(port))
             )
+        record_current_span_payload_sizes(
+            request={"query": query, "limit": limit, "strategy": strategy},
+            response=response,
+        )
         return response
 
 

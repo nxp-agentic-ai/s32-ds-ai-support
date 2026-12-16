@@ -15,13 +15,14 @@ Consumers should import ``ACTIONS`` from this package to build the active
 component action catalog. Individual action constants remain module-level
 implementation details.
 
-The active catalog is the final 19-action, 3-category surface:
+The active catalog is the 20-action, 3-category core surface plus the shared
+install_tool actions (tool.install_offers, tool.install_status, tool.install):
   control (11): set_installation_path, start_gdb, stop_gdb, command, interrupt,
                 transcript, run_ccs_tcl, start_ccs, ccs_command, ccs_transcript,
                 stop_ccs
 
-  inspect (7): installation_path, debug_processes, gdb_client_status, gdb_server,
-               installed_gdbs, compatible_version, ccs_bridge
+  inspect (8): installation_path, debug_processes, gdb_client_status, gdb_server,
+               installed_gdbs, compatible_version, ccs_bridge, diagnose_error
   generate (1): gdb_config_file
 """
 
@@ -49,11 +50,16 @@ from .inspect_gdb_server import INSPECT_GDB_SERVER_ACTION
 from .inspect_installed_gdbs import INSPECT_INSTALLED_GDBS_ACTION
 from .inspect_compatible_version import INSPECT_COMPATIBLE_VERSION_ACTION
 from .inspect_ccs_bridge import INSPECT_CCS_BRIDGE_ACTION
+from .inspect_diagnose_error import INSPECT_DIAGNOSE_ERROR_ACTION
 
 
 # --- Active catalog imports (generate) ------------------------------------
 
 from .generate_gdb_config_file import GENERATE_GDB_CONFIG_FILE_ACTION
+
+from nxp.mcp.shared.install import build_install_actions
+
+from ..install import S32DebuggerStandaloneProvider
 
 
 ACTIONS = (
@@ -79,9 +85,11 @@ ACTIONS = (
     INSPECT_INSTALLED_GDBS_ACTION,
     INSPECT_COMPATIBLE_VERSION_ACTION,
     INSPECT_CCS_BRIDGE_ACTION,
+    INSPECT_DIAGNOSE_ERROR_ACTION,
     # generate
     GENERATE_GDB_CONFIG_FILE_ACTION,
-
+    # install
+    *build_install_actions(S32DebuggerStandaloneProvider),
 )
 
 

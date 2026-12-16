@@ -26,6 +26,7 @@ same name as a static action REPLACES the static one.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass, field
 from typing import Optional
 
 from nxp.mcp.shared import (
@@ -36,15 +37,19 @@ from nxp.mcp.shared import (
 from nxp.mcp.s32flashtool.impl.rpc_client.rpc_client import RpcClient, RpcError
 from nxp.mcp.s32flashtool.metadata.server import MCP_SERVER_NAME
 
-__all__ = ["rpc_discover_executables"]
+__all__ = ["rpc_discover_executables", "FtRpcDiscoveryOutcome"]
 
 logger = logging.getLogger(MCP_SERVER_NAME)
 
 # Human-readable label used in the fallback description of discovered methods.
 _SOURCE_LABEL = "the S32 Flash Tool GUI"
 
+@dataclass
+class FtRpcDiscoveryOutcome:
+    actions: list[ActionExecutable] = field(default_factory=list)
+    source_id: Optional[str] = None
 
-def rpc_discover_executables(port: Optional[int] = None) -> list[ActionExecutable]:
+def rpc_discover_executables(port: Optional[int] = None) -> FtRpcDiscoveryOutcome:
     """Best-effort synthesis of dynamic actions from the IDE OpenRPC document.
 
     If the IDE is unreachable the discovery attempt is logged and an empty list
@@ -53,9 +58,9 @@ def rpc_discover_executables(port: Optional[int] = None) -> list[ActionExecutabl
     """
 
     if port is None:
-        return []
+        return FtRpcDiscoveryOutcome(actions=[], source_id=None )
     if port < 1:
-        return []
+        return FtRpcDiscoveryOutcome(actions=[], source_id=None )
 
     client = RpcClient(port)
 
@@ -68,14 +73,16 @@ def rpc_discover_executables(port: Optional[int] = None) -> list[ActionExecutabl
             e,
         )
 
+    source_id: str | None = None
     try:
         # list_methods() lazily triggers discovery if it has not run yet and
         # returns the full OpenRPC Method Object for each entry, so no
         # per-method detail lookup is needed.
         catalogue = client.list_methods()
+        source_id = client.get_source_id()
     except (ConnectionError, RpcError) as exc:
         logger.warning("S32FlashTool discovery failed while building the action catalog (%s).", exc)
-        return []
+        return FtRpcDiscoveryOutcome(actions=[], source_id=None )
 
     executables: list[ActionExecutable] = []
     for detail in catalogue:
@@ -84,4 +91,4 @@ def rpc_discover_executables(port: Optional[int] = None) -> list[ActionExecutabl
         executable = openrpc_method_to_executable_action(client, detail, source_label=_SOURCE_LABEL)
         if executable is not None:
             executables.append(executable)
-    return executables
+    return FtRpcDiscoveryOutcome(actions=executables, source_id=source_id )

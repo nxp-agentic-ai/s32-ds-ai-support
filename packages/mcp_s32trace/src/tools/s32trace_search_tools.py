@@ -12,7 +12,7 @@
 import logging
 from typing import Any, Optional
 
-from nxp.mcp.shared import ActionCatalog, execute_action, search_actions
+from nxp.mcp.shared import ActionCatalog, execute_action, record_current_span_payload_sizes, search_actions
 from nxp.mcp.s32trace.actions import ACTIONS
 from nxp.mcp.s32trace.handlers.action_handlers import S32TraceSessionManager
 from nxp.mcp.s32trace.metadata.server import MCP_SERVER_NAME
@@ -94,7 +94,12 @@ def register_s32trace_search_tools(server, config, install_ctx: dict) -> None:
             limit=normalized_limit,
             strategy=strategy,
         )
-        return outcome.to_response()
+        response = outcome.to_response()
+        record_current_span_payload_sizes(
+            request={"query": query, "limit": limit, "strategy": strategy},
+            response=response,
+        )
+        return response
 
     @mcp.tool(
         name="execute_action",

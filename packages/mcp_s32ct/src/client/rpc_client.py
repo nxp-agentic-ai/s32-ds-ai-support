@@ -31,11 +31,18 @@ from __future__ import annotations
 import logging
 
 from nxp.mcp.shared.rpc import RpcClient as _SharedRpcClient
-from nxp.mcp.shared.rpc import RpcError
+from nxp.mcp.shared.rpc import RpcError, RpcTimeoutError
 
 from nxp.mcp.s32ct.metadata.server import MCP_SERVER_NAME
 
-__all__ = ["DEFAULT_JSONRPC_PORT", "DEFAULT_JSONRPC_HOST", "DEFAULT_JSONRPC_PATH", "RpcClient", "RpcError"]
+__all__ = [
+    "DEFAULT_JSONRPC_PORT",
+    "DEFAULT_JSONRPC_HOST",
+    "DEFAULT_JSONRPC_PATH",
+    "RpcClient",
+    "RpcError",
+    "RpcTimeoutError",
+]
 
 # Built-in default port of the S32CT REST / JSON-RPC server. Configurable on the
 # S32CT side (settings.jsonrpc_port); 11001 is the documented default.

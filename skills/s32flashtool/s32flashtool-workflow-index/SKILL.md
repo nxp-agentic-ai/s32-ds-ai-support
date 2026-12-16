@@ -4,7 +4,7 @@ description: Compact routing index for choosing the correct S32FlashTool operati
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32flashtool
   depends_on: '["s32flashtool-agent-rules-minimal"]'
   tags: '["s32flashtool", "routing", "index", "decision-matrix"]'
@@ -70,6 +70,7 @@ Do not re-read already loaded skill/resource URIs in the same session.
 | Execute in SRAM | `s32flashtool-sram` | GUI/RPC or CLI | `model.setFullConfigSram`, `cli_build_boot` + `cli_execute` | no persistent flash write | yes |
 | Program file to flash | `s32flashtool-upload-file-to-flash` | CLI or GUI/RPC | `cli_build_fprogram` + `cli_execute`, `model.setFullConfigUploadFileToDevice` + `flash.clickUploadFileToDevice` | yes | yes |
 | Erase flash / range | `s32flashtool-erase-flash` | CLI or GUI/RPC | `cli_build_ferase` + `cli_execute`, `model.setFullConfigEraseFlashMemory` + `flash.clickEraseMemoryRange` | yes | yes |
+| Create / adapt a flash algorithm for an unsupported or variant flash device and register the new flash algorithm | `s32flashtool-create-flash-algorithm` | S32DS build + GUI/RPC registry update | S32DS import/build actions, `gui_launch` | yes (registry edit) | yes |
 | GUI transport / session / model / action handling | `s32flashtool-rpc-api` | GUI/RPC only | `gui_*` actions | depends | maybe |
 | Evidence-driven validation | `s32flashtool-evidence-disciplined-technical-validation` | Meta | N/A | no | no |
 

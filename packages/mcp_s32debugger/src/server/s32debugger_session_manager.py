@@ -10,6 +10,7 @@
 # use the software.
 
 import re
+import copy
 import json
 import tempfile
 from datetime import datetime
@@ -55,7 +56,6 @@ class S32DebuggerSessionManager:
         self.ccs_bridge_pid = None
         self.ccs_bridge_port = None
         self.ccs_bridge_logfile = None
-
 
 
         # Session / IO state for controlled GDB sessions
@@ -361,6 +361,60 @@ class S32DebuggerSessionManager:
             return int(digits) if digits else None
         except Exception:
             return None
+
+    def _extract_core_identity_from_config(self, config_file: str) -> dict[str, str]:
+        """Parse the core identity tokens baked into a generated GDB config.
+
+        The config generator writes the core identity as Python assignments that
+        GDB evaluates while sourcing the config (e.g. '_CORE_NAME', '_SOC_NAME',
+        '_CORE_ID', '_CLUSTER_ID', '_Core_LOCKSTEP'). These values are not
+        otherwise visible to the MCP side, so parse them back out here to keep
+        the per-client status report populated.
+        """
+        identity: dict[str, str] = {}
+        try:
+            content = Path(config_file).read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            return identity
+
+        patterns = {
+            "core_name": r"_CORE_NAME\s*=\s*['\"]?([^'\"\r\n]+)",
+            "soc_name": r"_SOC_NAME\s*=\s*['\"]?([^'\"\r\n]+)",
+            "core_id": r"_CORE_ID\s*=\s*['\"]?([^'\"\r\n]+)",
+            "cluster_id": r"_CLUSTER_ID\s*=\s*['\"]?([^'\"\r\n]+)",
+            "lockstep": r"_Core_LOCKSTEP\s*=\s*([A-Za-z0-9]+)",
+        }
+        for key, pattern in patterns.items():
+            match = re.search(pattern, content)
+            if match:
+                value = match.group(1).strip()
+                if value:
+                    identity[key] = value
+        return identity
+
+    def _apply_core_identity(self, client: GdbClient, config_file: str) -> None:
+        """Populate a client's core identity fields from its config file."""
+        identity = self._extract_core_identity_from_config(config_file)
+        if not identity:
+            return
+
+        if identity.get("soc_name") is not None:
+            client.soc_name = identity["soc_name"]
+        if identity.get("core_name") is not None:
+            client.core_name = identity["core_name"]
+        if identity.get("cluster_id") is not None:
+            client.cluster_id = identity["cluster_id"]
+
+        core_id = identity.get("core_id")
+        if core_id not in (None, ""):
+            try:
+                client.core_id = int(core_id)
+            except (TypeError, ValueError):
+                pass
+
+        lockstep = identity.get("lockstep")
+        if lockstep is not None:
+            client.lockstep = lockstep.strip().lower() in ("true", "1", "yes", "on")
 
     async def discover_debug_processes(self) -> dict:
         self._require_base_folder()
@@ -739,6 +793,8 @@ class S32DebuggerSessionManager:
                     return msg
                 client.pid = pid
                 client.bridge_port = self._extract_bridge_port_from_config(self.config_file)
+                # Populate core identity (core_name/core_id/cluster_id/lockstep) from the config.
+                self._apply_core_identity(client, self.config_file)
                 self.gdb_clients[client.session_id] = client
                 self.active_gdb_client_id = client.session_id
 
@@ -771,6 +827,8 @@ class S32DebuggerSessionManager:
             client.process = process
             client.pid = process.pid
             client.bridge_port = self._extract_bridge_port_from_config(self.config_file)
+            # Populate core identity (core_name/core_id/cluster_id/lockstep) from the config.
+            self._apply_core_identity(client, self.config_file)
             self.gdb_clients[client.session_id] = client
             self.active_gdb_client_id = client.session_id
             client.stdout_task = asyncio.create_task(self._consume_stream(client, process.stdout, "stdout"))
@@ -795,7 +853,25 @@ class S32DebuggerSessionManager:
         except Exception as e:
             return f"Error starting GDB client: {e}"
 
-    def get_gdb_client_status(self, gdb_client_id: str) -> dict:
+    async def _probe_bridge_connected(self, client: GdbClient) -> bool:
+        """Probe the client's JSON-RPC bridge once to confirm live connectivity.
+
+        The cached 'connected' flag only flips to True after the initial
+        handshake in start_gdb_client. If a status query races that handshake,
+        the flag can still read False even though the bridge is alive. A single
+        'status' round-trip reflects the real state at query time.
+        """
+        if not client.bridge_port:
+            return False
+        try:
+            await asyncio.to_thread(
+                send_jsonrpc, "127.0.0.1", int(client.bridge_port), "status", {}, timeout=2.0
+            )
+            return True
+        except Exception:
+            return False
+
+    async def get_gdb_client_status(self, gdb_client_id: str) -> dict:
         """Return the per-client status dictionary for a single GDB client."""
         # Reconcile first so a process that died after startup reports running=false with last_error set.
         self.reconcile_gdb_clients_state()
@@ -806,9 +882,27 @@ class S32DebuggerSessionManager:
                 "found": False,
                 "error": f"Unknown gdb_client_id '{gdb_client_id}'",
             }
+        # Live bridge probe: when the process is running and a bridge port is
+        # configured, reflect the real connectivity at query time instead of the
+        # cached flag (which may still be False if the inspect raced the initial
+        # handshake in start_gdb_client).
+        if (
+            not client.connected
+            and client.bridge_port
+            and client.is_running(ProcessUtils.is_pid_running)
+        ):
+            if await self._probe_bridge_connected(client):
+                client.connected = True
         status = client.to_status_dict(ProcessUtils.is_pid_running)
         status["found"] = True
+        # Diagnostics for error recovery: the last connect/timeout line seen in
+        # GDB output and how the client was launched. Deep copies, because
+        # launch_context holds nested mutable values (for example the GDB
+        # 'args' list); callers must never alias the live client state.
+        status["last_connect_error"] = copy.deepcopy(client.last_connect_error) if client.last_connect_error else None
+        status["launch_context"] = copy.deepcopy(client.launch_context) if client.launch_context else {}
         return status
+
 
     async def get_gdb_server_status(self) -> dict:
         """Return the status of the GDB server (GTA)."""
@@ -1313,8 +1407,6 @@ class S32DebuggerSessionManager:
             "CCS_BRIDGE_LOG": str(logfile),
             "CCS_BRIDGE_TZ_OFFSET": str(tz_offset),
         }
-
-
 
         try:
             if os.name == "nt":

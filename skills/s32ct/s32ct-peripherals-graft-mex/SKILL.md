@@ -20,7 +20,7 @@ license: LA_OPT_Online Code Hosting NXP_Software_License
 allowed-tools: Read, Write, Edit, Grep, Glob, Bash
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-distributions, s32ct-pins-author-mex]'
   tags: '[s32ct, configuration-tools, graft, mex-authoring, headless, peripherals, configuration]'

@@ -29,7 +29,7 @@ from __future__ import annotations
 from nxp.mcp.shared.install import (
     ALL_PLATFORMS,
     WINDOWS_ONLY,
-    ExeInstallerProvider,
+    BaseInstallAnywhereProvider,
     InstallDelivery,
     InstallMethod,
     InstallOffer,
@@ -54,10 +54,11 @@ _COMPONENT_MAP: dict[str, tuple[str, frozenset[str]]] = {
 _BUNDLED_ONLY = ("s32ct", "s32trace")
 
 
-class S32dsProvider(ExeInstallerProvider):
+class S32dsProvider(BaseInstallAnywhereProvider):
     PROVIDER = "s32ds"
+    REQUIRES_ELEVATION = True
     DISPLAY_NAME = "S32 Design Studio"
-    DOWNLOAD_URL = "https://www.nxp.com/design/software/development-software/s32-design-studio-ide"
+    DOWNLOAD_URL = "https://www.nxp.com/design/design-center/software/automotive-software-and-tools/s32-design-studio-ide:S32-DESIGN-STUDIO-IDE"
     NOTES = (
         "Runs the S32 Design Studio installer non-interactively. Must be started "
         "from an elevated shell. Uninstall follows the install mode, so a silent "
@@ -78,8 +79,9 @@ class S32dsProvider(ExeInstallerProvider):
             "display_name": self.DISPLAY_NAME,
             "supplies": supplies,
             "requires_installer_file": True,
-            "requires_elevation": True,
+            "requires_elevation": self.REQUIRES_ELEVATION,
             "download_url": self.DOWNLOAD_URL,
+            "supported_options": self.supported_options,
         }
 
         offers = [

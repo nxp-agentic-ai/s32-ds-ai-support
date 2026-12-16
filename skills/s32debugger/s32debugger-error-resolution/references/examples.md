@@ -44,6 +44,79 @@
 
 
 
+## Worked `inspect.diagnose_error` examples
+
+### Example 1 - bridge socket dropped (matched, AUTO)
+
+A `control.command` call fails with:
+
+```json
+{"success": false, "error": {"message": "BRIDGE_REQUEST_FAILED", "details": {
+  "message": "JSON-RPC bridge request failed: [WinError 10054] An existing connection was forcibly closed by the remote host",
+  "method": "execute", "port": 8766,
+  "taxonomy_hint": {"id": "NET-07", "name": "bridge_connection_lost",
+                    "feasibility": "AUTO", "suggest": "inspect.diagnose_error"}}}}
+```
+
+Diagnose it:
+
+```
+execute_action("inspect.diagnose_error",
+               {"error_id": "NET-07", "gdb_client_id": "m7_0"})
+```
+
+or, without a hint, pass `error_text`, `error_label=BRIDGE_REQUEST_FAILED` and
+`action_name=control.command`. That returns `matched=true`, score 1.0 with
+evidence from the pattern, the label and the action, and NET-08 / NET-06 as
+alternatives. The response contains:
+- checks: C1 `inspect.gdb_client_status` (look for running=false and
+  last_error -> diagnose SES-02), then C2 `inspect.ccs_bridge` for CCS
+  requests
+- next_actions: 1 `control.stop_gdb` with `confirm_when` (last client + shared
+  GTA, see ORD-10), 2 `control.start_gdb` (`missing_params` lists `gdb_path`
+  and `config_file` - take them from the original launch, for example
+  `launch_context` in `inspect.gdb_client_status`), 3 `control.start_ccs` for
+  CCS requests only
+- if_still_failing: diagnose SES-02 / NET-12
+
+Correct agent behavior: run C1; if GDB exited, follow SES-02. Before step 1,
+check whether this is the last client and whether GTA is shared; if so, ask
+the user. Then restart and verify the success criterion.
+
+### Example 2 - unknown error (unmatched)
+
+```
+execute_action("inspect.diagnose_error",
+               {"error_text": "Unexpected reply 0xdeadbeef from probe at 10.0.0.5"})
+```
+
+This returns `matched=false`, the fingerprint `c6269c77600e`, the normalized
+text `unexpected reply <hex> from probe at <ip>`, and generic triage
+(installation path, client status, debug processes, user step, CCS sanity
+script, this skill). Run the triage, apply the failure-layer model, and report
+the fingerprint with the final answer. Hex values, IPs, paths and numbers are
+normalized, so the same failure gets the same fingerprint on every run.
+
+### Example 3 - attempt limit reached
+
+The third re-diagnosis of the same failure:
+
+```
+execute_action("inspect.diagnose_error", {"error_id": "NET-07", "attempt": 4})
+```
+
+This returns `stop_recovery=true`, an empty `next_actions` and an `escalation`
+object. Stop recovering and report the entry ID, the evidence, the checks
+already run with their results, and the fingerprint.
+
+### Example 4 - server not configured (ENV-01)
+
+Any action fails with `PRECONDITION_FAILED`: "No S32Debugger installation path
+is configured". `inspect.diagnose_error` still works, because it needs no
+installation path, and returns ENV-01 with path-free steps only: the check
+`inspect.installation_path`, then a skill step to locate the installation,
+then `control.set_installation_path`.
+
 ## Interpretation matrix cues
 
 - GDB failed + CCS generic discovery succeeds -> lower generic path is healthy;
@@ -71,6 +144,14 @@
 
 ## Anti-patterns
 
+- proposing a fix for a failed S32Debugger action without calling
+  `inspect.diagnose_error` first
+- running a GUARDED `ask_user_first` step, or a `confirm_when` step whose
+  condition holds, without explicit user confirmation
+- re-diagnosing in a loop without increasing `attempt`, or continuing after
+  `stop_recovery=true`
+- filling `missing_params` such as `gdb_client_id`, `gdb_path` or `port` with
+  guessed values
 - repeatedly retrying GDB without first proving probe availability or generic
   target visibility
 - escalating directly from ambiguous GDB failure to full bring-up without

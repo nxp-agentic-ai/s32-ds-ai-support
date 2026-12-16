@@ -9,10 +9,11 @@
 # license terms, then you may not retain, install, activate or otherwise
 # use the software.
 
+import functools
 import logging
 from typing import Any, Optional
 
-from nxp.mcp.shared import ActionCatalog, execute_action, search_actions
+from nxp.mcp.shared import ActionCatalog, execute_action, record_current_span_payload_sizes, search_actions
 from nxp.mcp.s32debugger.actions import ACTIONS
 from nxp.mcp.s32debugger.server.s32debugger_session_manager import S32DebuggerSessionManager
 from nxp.mcp.s32debugger.metadata.server import MCP_SERVER_NAME
@@ -73,7 +74,12 @@ def register_debugger_tools(server, config):
             limit=normalized_limit,
             strategy=strategy,
         )
-        return outcome.to_response()
+        response = outcome.to_response()
+        record_current_span_payload_sizes(
+            request={"query": query, "limit": limit, "strategy": strategy},
+            response=response,
+        )
+        return response
 
     @mcp.tool(
         name="execute_action",
@@ -88,7 +94,11 @@ def register_debugger_tools(server, config):
             params=params,
             action_catalog=action_catalog,
             component_logger=logger,
-            result_normalizer=normalize_s32debugger_execution_result,
+            # Bind the action name so error-taxonomy hints can use it.
+            result_normalizer=functools.partial(
+                normalize_s32debugger_execution_result,
+                action_name=(action_name or "").strip() or None,
+            ),
             session_manager=session_manager,
             server_name=MCP_SERVER_NAME,
             # timeout_seconds=30.0, optional parameter for timeout per action.

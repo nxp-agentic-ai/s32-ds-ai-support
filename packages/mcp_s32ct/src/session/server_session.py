@@ -60,7 +60,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from nxp.mcp.s32ct.client.rpc_client import RpcClient, RpcError
+from nxp.mcp.s32ct.client.rpc_client import RpcClient, RpcError, RpcTimeoutError
 from nxp.mcp.s32ct.metadata.server import MCP_SERVER_NAME
 
 from .surface_cache import SurfaceCache
@@ -158,6 +158,10 @@ class SessionClientProxy:
         # what "the S32CT instance went away" is. Letting SessionError escape
         # would surface as an opaque INTERNAL_ERROR instead, hiding both the
         # cause and the fact that retrying (after a restart) can succeed.
+        #
+        # RpcTimeoutError is NOT a SessionError, so it passes through as-is:
+        # the instance is alive but slow, which the live handlers report as an
+        # ACTION_TIMEOUT that may still complete, not as "unreachable".
         try:
             return self._session.call(method, **params)
         except SessionError as exc:
@@ -370,6 +374,22 @@ class S32CTServerSession:
         self._unsaved_changes = False
         self._open_state_known = False
 
+    @staticmethod
+    def _is_read_only(method: str) -> bool:
+        """Whether *method* leaves the open configuration untouched.
+
+        Single source of truth for both :meth:`_track_config_state` (after a
+        successful call) and :meth:`_note_unanswered_call` (after a timeout),
+        so the two can never disagree about what counts as an edit. An unknown
+        method is treated as an edit - the safe direction, because it only
+        ever causes an extra confirmation.
+        """
+
+        local = method.rsplit(".", 1)[-1]
+        return local.startswith(("list", "get")) or local in (
+            "exportCode", "updateCode", "discover", "exit",
+        )
+
     def _track_config_state(self, method: str, params: dict[str, Any]) -> None:
         """Update the open-config state after a successful live call. Lock held.
 
@@ -379,7 +399,6 @@ class S32CTServerSession:
         direction, because it only ever causes an extra confirmation.
         """
 
-        local = method.rsplit(".", 1)[-1]
         if method == "framework.loadMex":
             path = params.get("path") or params.get("file") or params.get("mexPath")
             self._open_mex = Path(path).resolve() if path else None
@@ -394,12 +413,29 @@ class S32CTServerSession:
             self._open_mex = None
             self._unsaved_changes = True
             self._open_state_known = True
-        elif local.startswith(("list", "get")) or local in (
-            "exportCode", "updateCode", "discover", "exit",
-        ):
+        elif self._is_read_only(method):
             return
         else:
             self._unsaved_changes = True
+
+    def _note_unanswered_call(self, method: str) -> None:
+        """Record that *method* got no answer in time. Lock held.
+
+        S32CT may still complete the call after the timeout - in a live run
+        both framework.createConfiguration and framework.getMex finished
+        seconds after the MCP had reported them as timed out. For a call that
+        may edit the configuration the MCP therefore no longer knows what is
+        open, so the state is marked unknown. That makes open_project ask
+        before a later live action replaces whatever the timed-out call
+        produced. A read-only call cannot have changed anything and leaves
+        the state untouched.
+        """
+
+        if self._is_read_only(method):
+            return
+        self._open_mex = None
+        self._unsaved_changes = False
+        self._open_state_known = False
 
     # ---------------------------------------------------------- command build
     def _build_command(self) -> list[str]:
@@ -705,21 +741,47 @@ class S32CTServerSession:
         Only a managed session is relaunched on a dropped connection; an
         attached (externally started) session is reported as lost instead of
         being resurrected.
+
+        A call that gets no answer within ``call_timeout_s`` raises
+        :class:`RpcTimeoutError` and is NOT resent: the instance is alive and
+        may still complete it, so a resend would run the same request twice.
+        If the call may have edited the configuration, the open-config state
+        is marked unknown (see :meth:`_note_unanswered_call`).
         """
 
         with self._lock:
             self.ensure_ready()
             assert self._client is not None
             try:
-                result = self._client.call(method, **params)
-            except (ConnectionError, OSError) as exc:
-                logger.info("Live call %s failed (%s); attempting recovery.", method, exc)
-                if not self._recover_locked():
-                    raise SessionError(
-                        f"S32CT session lost and could not be recovered: {exc}"
-                    ) from exc
-                assert self._client is not None
-                result = self._client.call(method, **params)
+                try:
+                    result = self._client.call(method, **params)
+                except RpcTimeoutError:
+                    # Must come before the OSError branch: RpcTimeoutError is
+                    # a TimeoutError, hence an OSError. The instance accepted
+                    # the request and is still working on it, so reconnecting
+                    # and resending would run the same request a second time
+                    # while the first is still in progress.
+                    raise
+                except (ConnectionError, OSError) as exc:
+                    logger.info(
+                        "Live call %s failed (%s); attempting recovery.", method, exc
+                    )
+                    if not self._recover_locked():
+                        raise SessionError(
+                            f"S32CT session lost and could not be recovered: {exc}"
+                        ) from exc
+                    assert self._client is not None
+                    # A fresh connection after a genuine drop. This retry may
+                    # itself time out; the outer handler covers that case too.
+                    result = self._client.call(method, **params)
+            except RpcTimeoutError as exc:
+                logger.info(
+                    "Live call %s got no response within %ss; not resending "
+                    "(the instance may still complete it).",
+                    method, exc.timeout,
+                )
+                self._note_unanswered_call(method)
+                raise
             self._track_config_state(method, params)
             return result
 

@@ -2,7 +2,7 @@
 name: s32debugger-resolve-core-name-from-context
 description: >
   Resolve the authoritative `_CORE_NAME`, `_SOC_NAME`, and related
-  family-context values from `<family>_context.py`. Use this whenever an
+  family-context values from `{family}_context.py`. Use this whenever an
   S32Debugger flow needs exact family-script values before init-sequence
   execution, config generation, core-sensitive tool parameters, or validation
   of derivative-specific startup behavior, especially when the user only knows
@@ -11,7 +11,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32debugger
   depends_on: '[s32debugger-discover-installation, s32debugger-navigate-installation]'
   tags: '[s32debugger, context, resolution]'
@@ -84,6 +84,9 @@ Return: values verbatim, plus validation status
   the downstream flow depends on that behavior.
 
 **Destructive actions**
+- This skill is read-only: it only reads family context/init files and reports
+  values; it performs no destructive or high-impact operations and defers any
+  follow-up decision to explicit user-driven steps.
 - Default to inspection and exact value reporting only.
 - Do not rewrite authoritative family values into a normalized form.
 - Do not substitute guessed values when context resolution is incomplete.

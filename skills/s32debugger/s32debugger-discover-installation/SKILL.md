@@ -5,12 +5,12 @@ description: >
   whenever the user wants to find S32Debugger on disk, set or confirm the
   installation path, gives a path under `S32Debugger` or `S32DS/tools`,
   mentions an NXP install under `C:/NXP`, or needs the path normalized before
-  template lookup, config generation, standalone debug startup, or CCS
+  template lookup, config generation, standalone session startup, or CCS
   sanity-check execution.
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32debugger
   tags: '[s32debugger, installation, discovery]'
 ---
@@ -85,6 +85,9 @@ Prefer:  validated user path, prior successful session path, then strong
   `S32Debugger/Debugger/Server/CCS/bin/ccs.exe` (Windows).
 
 **Destructive actions**
+- This skill is read-only: it inspects and normalizes paths only, performs no
+  destructive or high-impact operations, and leaves any follow-up action
+  (setting the path, launching tools) to explicit user-driven steps.
 - Default to normalization and inspection, not broad search.
 - Do not silently choose among multiple strong candidates without explanation.
 - Do not set the root to only `.../S32Debugger` when sibling GDB folders must
@@ -105,11 +108,11 @@ Prefer:  validated user path, prior successful session path, then strong
 - Normalize the shortest valid upward path and stop once validation succeeds.
 - On Windows prefer `C:/NXP` as the first filesystem search location; on Linux
   prefer `~/NXP`, unless the user says otherwise.
+- Confirm the expected debugger structure before reporting a candidate as valid.
 
 **Do not**
 - Assume standalone installs are the only valid layout.
 - Assume `.../S32Debugger` itself is always the correct MCP root.
-- Claim a candidate is valid without checking the expected debugger structure.
 
 ## Validation loop
 0. Confirm the required reference files were reviewed before executing the

@@ -10,7 +10,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32debugger
   tags: '[s32debugger, gdb-variant, resolution]'
 ---
@@ -81,6 +81,9 @@ Return: normalized family, preserved instance, selected variant, justification
 - Select the variant from the target core family, not from the SoC family.
 
 **Destructive actions**
+- This skill is read-only: it only resolves a GDB variant from the core name
+  and performs no destructive or high-impact operations; any downstream startup
+  or flash action requires explicit user-driven steps.
 - Default to direct resolution when the family is clear.
 - Do not discard a usable explicit instance such as `M7_0` or `A53_0_0`.
 - Do not rewrite the request into a broader startup or init decision here.

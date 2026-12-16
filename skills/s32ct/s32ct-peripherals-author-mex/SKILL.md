@@ -20,7 +20,7 @@ license: LA_OPT_Online Code Hosting NXP_Software_License
 allowed-tools: Read, Write, Edit, Grep, Bash
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-distributions, s32ct-pins-author-mex]'
   tags: '[s32ct, configuration-tools, mex-authoring, headless, peripherals, configuration]'
@@ -55,7 +55,7 @@ containers on top of a Pins-populated `.mex`. Encodes the trap that
 |---|---|
 | 5-source authoring | Compose `<instance>` blocks from `.component` schema, resource tables, `<quick_selection>` defaults, RTD example `.mex`, and the target `.mex`. See `references/authoring-procedure.md`. |
 | Per-driver programmatic emitters | `scripts/build_peripherals.py` - reference emitter for the six standard drivers with `CommonPublishedInformation` and correct enum casing. |
-| Splice into target `.mex` | `scripts/splice_peripherals.py` - replaces any prior peripherals block. |
+| Splice into target `.mex` | `scripts/splice_peripherals.py` - replaces any prior peripherals block. Non-interactive: preview with `--dry-run`, apply with `--force` (exit `4` = not confirmed, nothing written). |
 | Structural diagnostics | `scripts/dump_resources.py`, `scripts/inspect_required.py`, `scripts/compare_children.py`, `scripts/find_bad_names.py`. |
 | Honest validation gate | `scripts/check_problems.bat` (Windows) / `scripts/check_problems.sh` (Linux/macOS) - runs the launcher with `-Load ... -HeadlessTool Peripherals -Enable -ShowProblems`, captures stderr to a file for the noise filter to consume. |
 | Optional code generation | Run `s32ct-generate-code` Peripherals `ExportSrc` after validation is clean; verify each named controller appears in its `.ecvd`. |
@@ -75,7 +75,8 @@ containers on top of a Pins-populated `.mex`. Encodes the trap that
       `peripherals_block.xml` (use `scripts/build_peripherals.py` as
       the template).
    4. Splice into the target `.mex`
-      (`scripts/splice_peripherals.py`).
+      (`scripts/splice_peripherals.py` - run with `--dry-run` first,
+      then with `--force` to write).
    5. Validate - stage the `.mex`, then run
       `scripts/check_problems.bat <mex> Peripherals` (Windows) or
       `sh scripts/check_problems.sh <mex> Peripherals` (Linux/macOS),

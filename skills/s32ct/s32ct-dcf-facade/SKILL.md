@@ -18,7 +18,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-cli]'
   tags: '[s32ct, headless, configuration-tools, facade, dcf, dcd, code-generation]'
@@ -178,3 +178,5 @@ Same as `s32ct-cli`:
 - `s32ct-dcd-facade`, `s32ct-dca-facade` - sibling Device-Configuration tool
   facades that share the same DCD `CmdApplication` and CLI grammar.
 - `s32ct-distributions` - launcher selection.
+- `s32ct-dcd-live` - the DCF records over live JSON-RPC (`dcd.*`, type
+  `record`) when an S32CT instance is running.

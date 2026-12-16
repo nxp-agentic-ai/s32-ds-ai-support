@@ -34,14 +34,23 @@ DESCRIBE_TRACE_FLOW_ACTION = ActionExecutable(
             "  ],\n"
             "  'data_streams': {'trace_location': ['ETF 2'], 'continuous_collection': false},\n"
             "  'timestamp_generator': {'enabled': true, 'module_base_address': '0x80037000'},\n"
-            "  'soc_modules': [{'name': 'ARM Funnel 2', 'enabled': true, ...}, ...]\n"
+            "  'soc_modules': [{'name': 'ARM Funnel 2', 'enabled': true, ...}, ...],\n"
+            "  'warnings': [\n"
+            "    {'kind': 'core_sink_not_in_trace_location', 'core': 'M7_0',\n"
+            "     'resolved_sink': 'ETF 2', 'active_trace_location': ['ETF 1'], 'message': '...'}\n"
+            "  ]\n"
             "}\n\n"
             "USE CASES\n"
             "- 'Which ETF collects Core 0?' -> check cores[0].flow and cores[0].sink\n"
             "- 'Is DDR collection active?' -> check sinks[n].enabled_in_data_streams for DDR\n"
             "- 'Is timestamp enabled?' -> check timestamp_generator.enabled\n"
-            "- Verify a config after configurator.create_from_template and configure_* calls by calling this action again"
+            "- Verify a config after configurator.create_from_template and configure_* calls by calling this action again\n"
+            "- ALWAYS check 'warnings' before capture.start. A non-empty list means an "
+            "enabled core's resolved sink is not in the active TraceLocation -- "
+            "capture.probe will silently read the wrong buffer and produce a "
+            "near-empty .dat with no error from any tool."
         ),
+
         params=(
             ActionParameter(
                 name="config_path",

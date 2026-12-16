@@ -14,6 +14,7 @@ from nxp.mcp.s32trace.tools import register_s32trace_search_tools
 from nxp.mcp.s32trace.resources.info import register_info_resource
 from nxp.mcp.s32trace.prompts.greet import register_s32trace_prompt
 from nxp.mcp.s32trace.impl.discovery import discover_installs, select_install
+from nxp.mcp.s32trace.server.capture_session_manager import CAPTURE_STATE
 
 
 def register_tools(server, config) -> None:
@@ -25,8 +26,14 @@ def register_tools(server, config) -> None:
         "selection_reason": reason,
         "discovered": tuple(discovered),
     }
+    # Seed the module-level capture state singleton with the resolved S32DS
+    # installation path so capture.* actions can locate the native trace
+    # tools without requiring 's32ds_installation_path' on every call.
+    if selected is not None:
+        CAPTURE_STATE.installation_path = str(selected.path)
     register_status_tool(server, config, install_ctx)
     register_s32trace_search_tools(server, config, install_ctx)
+
 
 
 def register_resources(server, config) -> None:

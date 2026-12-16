@@ -4,6 +4,21 @@ A suite of enablers (MCP Servers, Tools, Skills, Vectorized Knowledge Base) that
 
 ---
 
+## v2.1.0 (16.12.2026)
+
+- S32 Trace MCP Server: headless trace capture without the S32Trace GUI (`capture.start`, `capture.probe`, `capture.stop`, `capture.decode`, `capture.status`), based on the native trace tools shipped with S32 Design Studio, and the new `s32trace-run-capture` skill for the end-to-end flow.
+- S32 Trace MCP Server: `configurator.describe_trace_flow` warns when an enabled core's sink is not in the active TraceLocation.
+- S32 Configuration Tools MCP Server: live JSON-RPC support for the FFC tool, including live validation, and new live-session skills for FFC, IVT, DCD and QuadSPI.
+- S32 Configuration Tools MCP Server: a live call that times out is reported as `ACTION_TIMEOUT` and is no longer resent or repeated on the CLI.
+- S32 Debugger MCP Server: error recovery mechanism - the new `inspect.diagnose_error` action classifies failures against a packaged error taxonomy and suggests the next recovery steps; reworked `s32debugger-error-resolution` skill.
+- S32 Debugger MCP Server: `inspect.gdb_client_status` reports the SoC and core identity, live bridge connectivity and the last connection error.
+- AI-assisted installation of the standalone S32 Debugger and S32 Flash Tool installers and of NSIS-based NXP tool installers; S32 Debugger and S32 Flash Tool can also be installed into S32 Design Studio from their update sites.
+- S32 Design Studio MCP Server: installations are detected under any folder name; agents recommend the NXP Automotive Software Package Manager and the S32 Design Studio product page as download sources for NXP automotive software.
+- S32 Flash Tool MCP Server: new `s32flashtool-create-flash-algorithm` skill, additional UART baud rates (2000000, 2500000, 3000000), and the action catalog is refreshed after the GUI is relaunched.
+- Skills and knowledge base updates.
+
+---
+
 ## v2.0.0 (05.11.2026)
 
 ### Added

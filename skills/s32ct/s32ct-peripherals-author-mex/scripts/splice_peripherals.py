@@ -17,6 +17,10 @@ next to it before any change, the spliced result is validated as XML
 before being committed, and the computed removal span is bounded to
 guard against a runaway delete when the marker comments are ambiguous.
 
+The script never prompts for input, so it is safe to run from
+non-interactive agent shells. Writing requires an explicit --force;
+without it the script only previews the splice and exits with code 4.
+
 Usage:
     python splice_peripherals.py --mex <project.mex> --block <peripherals_block.xml>
                                  [--dry-run] [--force] [--no-backup]
@@ -27,6 +31,7 @@ Exit codes:
     1 usage / input error
     2 marker resolution failed or removal span rejected
     3 resulting document is not well-formed XML
+    4 write not confirmed: --force was not given, nothing was written
 """
 
 import argparse
@@ -50,6 +55,9 @@ INSTANCES_CLOSE = "</instances>"
 # peripherals block of a fully populated project is a few tens of KB; a
 # span far beyond that means the end marker was resolved incorrectly.
 DEFAULT_MAX_REMOVAL_BYTES = 200_000
+
+# Exit code returned when the splice is valid but --force was not given.
+EXIT_NOT_CONFIRMED = 4
 
 
 def parse_args(argv=None):
@@ -76,7 +84,11 @@ def parse_args(argv=None):
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Skip the interactive confirmation prompt before overwriting.",
+        help=(
+            "Confirm the in-place overwrite of --mex. Without it the script "
+            "previews the splice, writes nothing and exits with code "
+            f"{EXIT_NOT_CONFIRMED}. The script never prompts for input."
+        ),
     )
     parser.add_argument(
         "--no-backup",
@@ -205,22 +217,25 @@ def main(argv=None):
         fail(f"spliced result is not well-formed XML: {parse_error}", 3)
     print("XML check   : result parses cleanly")
 
-    if args.dry_run:
+    if args.dry_run or not args.force:
         print("\n--- first 40 lines of the region that would be removed ---")
         for line in removed.splitlines()[:40]:
             print(f"  - {line}")
+
+    if args.dry_run:
         print("\nDry run: no changes written.")
         return 0
 
+    # Confirmation is an explicit flag rather than an interactive prompt so
+    # the script never blocks in a non-interactive (agent / CI) shell.
     if not args.force:
         print(
-            f"\nWARNING: {args.mex.name} will be modified in place and the "
-            f"{len(removed)}-byte region above will be replaced."
+            f"\nNot confirmed: {args.mex.name} would be modified in place and "
+            f"the {len(removed)}-byte region above would be replaced. No "
+            f"changes written. Re-run with --force to apply.",
+            file=sys.stderr,
         )
-        answer = input("Proceed? [y/N] ").strip().lower()
-        if answer not in ("y", "yes"):
-            print("Aborted at user request; no changes written.")
-            return 0
+        return EXIT_NOT_CONFIRMED
 
     if not args.no_backup:
         stamp = time.strftime("%Y%m%d-%H%M%S")

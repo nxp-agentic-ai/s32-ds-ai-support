@@ -16,9 +16,12 @@
 - cite the structure that validated the root
 - mention the CCS executable (`ccs` on Linux, `ccs.exe` on Windows) if the next step is CCS execution
 
+## Good practices
+
+- check sibling GDB folders before using `.../S32Debugger` as the root
+- confirm the gta/CCS structure before treating a root as valid
+
 ## Anti-patterns
 
 - ignoring a valid user path and jumping to search
-- treating `.../S32Debugger` as the root without checking sibling GDB folders
 - silently choosing among multiple strong candidates
-- claiming a root is valid without checking gta/CCS structure

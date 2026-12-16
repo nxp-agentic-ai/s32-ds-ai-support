@@ -16,6 +16,11 @@ Use the method metadata returned by the action catalog as the primary source for
 - completion semantics
 - user reporting guidance
 
+### Conditional payload fields
+- `secureTargetPath`: Include `secureTargetPath` in the RPC payload only when the user 
+  indicates (explicitly or by clear implication) that a secure target processor is being 
+  used, or when the user provides a secure target path. Omit the field entirely otherwise.
+
 ## Operation-specific caveats
 - `model.setFullConfigSram` is a configuration-only step.
 - `init.clickLaunchInitialization` is the next exposed GUI/RPC step, but it does not imply that a separate final SRAM execute action exists over RPC.

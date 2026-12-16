@@ -413,6 +413,10 @@ servers:
         cache: "../models"
         offline: true
       mutable: false
+      ui_server:
+        enabled: true
+        host: "127.0.0.1"
+        port: 8080
 
   s32debugger:
     settings:
@@ -472,6 +476,10 @@ servers:
         cache: "../models"
         offline: true
       mutable: false
+      ui_server:
+        enabled: true
+        host: "127.0.0.1"
+        port: 8080
 
   s32debugger:
     settings:
@@ -584,8 +592,8 @@ settings:
     - name: "s32ds"                             # corpus name used as the LanceDB table name
       dirs:                                     # directories scanned for this corpus at startup
         - "../knowledge/s32ds"
-  chunk_size: 400                              # max words per document chunk
-  chunk_overlap: 64                            # word overlap between consecutive chunks
+  chunk_size: 400                              # max embedding-model tokens per document chunk
+  chunk_overlap: 64                            # token overlap between consecutive chunks
   embedder:
     provider: "sentence_transformers"
     model: "BAAI/bge-base-en-v1.5"              # path to a pre-downloaded model
@@ -594,6 +602,10 @@ settings:
     cache: "../models"                          # directory (config-relative) where models are cached / downloaded
     offline: true                               # true = load only from local cache (no HuggingFace Hub calls); false = allow download
   mutable: false                                # true = allow adding/removing documents via tools
+  ui_server:
+    enabled: true
+    host: "127.0.0.1"
+    port: 8080
 ```
 ---
 
@@ -613,7 +625,7 @@ Everything runs offline - no documentation, source code or query text is sent to
 
 The repository is a multi-package Python workspace. Each tool server under `packages/mcp_<name>/` owns its own `pyproject.toml` and declares an `nxp.mcp.servers` entry-point, so it can be installed and used independently. The root `pyproject.toml` is a convenience meta-package that pulls all of them in.
 
-The core packages (`nxp-mcp-shared`, `nxp-mcp-gateway`, `nxp-mcp-knowledge`) are not built here. They are released from [nxp-agentic-ai/mcp-core](https://github.com/nxp-agentic-ai/mcp-core) and consumed at the exact tag declared under `[[tool.nxp-mcp.external]]` in the root `pyproject.toml` (currently `v2.0.0`). Every tool package requires `nxp-mcp-shared>=2.0.0,<3`, so the mcp-core tag must stay inside that range.
+The core packages (`nxp-mcp-shared`, `nxp-mcp-gateway`, `nxp-mcp-knowledge`) are not built here. They are released from [nxp-agentic-ai/mcp-core](https://github.com/nxp-agentic-ai/mcp-core) and consumed at the exact tag declared under `[[tool.nxp-mcp.external]]` in the root `pyproject.toml` (currently `v2.1.0`). Every tool package requires `nxp-mcp-shared>=2.1.0,<3`, so the mcp-core tag must stay inside that range.
 
 ```shell
 # 1. Create and activate a virtual environment (Python 3.11 - 3.14)
@@ -655,6 +667,7 @@ python -m nxp.mcp.s32debugger configs/s32debugger.standalone.yaml
 | S32 Flash Tool tools fail | The REST/RPC server is not enabled in S32 Flash Tool, or the port differs from 51236. See the S32 Flash Tool User Guide in the product installation. |
 | Knowledge search returns nothing | The corpus is empty or `db_path` points to the wrong folder. Confirm `knowledge_db/` was extracted by the installer and that the corpus name matches `kb_list_corpora` output. |
 | Skills are not offered by the agent | Skills are always exposed as MCP resources, but agents with native skill support need the files on disk. Copy `skills/` into the agent's skills folder, or re-run `register_agents.py --copy-skills`. |
+| `Could not open file dialog ... no $DISPLAY environment variable` on ingest operations from the Knowledge UI tool on a remote or headless PC | Remote or Linux server: set `DISPLAY` before starting the gateway, for example `export DISPLAY=:0`. Add it to `run-mcp.sh` or to the `env` block of the MCP client settings. A desktop session must be logged in on the server. The dialog appears on the server's screen, so pick the folder on that machine (VNC, RDP or `ssh -X`).<br><br>No display available: if you see `Could not open file dialog ... no $DISPLAY environment variable`, do not use the Browse buttons. Add the folder to `corpora[].dirs` in `configs/gateway.stdio.yaml` and restart the server, or type the path into the directory field on the Settings tab. |
 
 Enable `logging.level: DEBUG` and set `logging.file` in the relevant config to capture a full trace before reporting an issue.
 

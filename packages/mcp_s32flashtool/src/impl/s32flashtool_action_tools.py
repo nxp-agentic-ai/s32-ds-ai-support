@@ -12,7 +12,7 @@
 import logging
 from typing import Any, Optional
 
-from nxp.mcp.shared import ActionCatalog, execute_action, search_actions
+from nxp.mcp.shared import ActionCatalog, ActionOutcome, execute_action, record_current_span_payload_sizes, search_actions
 from nxp.mcp.s32flashtool.impl.actions import STATIC_ACTIONS
 from nxp.mcp.s32flashtool.metadata.server import MCP_SERVER_NAME
 from nxp.mcp.s32flashtool.impl.handlers import S32FlashToolSessionManager
@@ -21,11 +21,10 @@ from nxp.mcp.s32flashtool.impl.result_normalization import normalize_s32flashtoo
 
 
 from nxp.mcp.s32flashtool.config.models import S32FlashToolMcpServerConfig
-from nxp.mcp.s32flashtool.impl.actions.gui_rpc_dynamic import rpc_discover_executables
-from nxp.mcp.s32flashtool.impl.rpc_client.rpc_client import DEFAULT_RPC_PORT
+from nxp.mcp.s32flashtool.impl.actions.gui_rpc_dynamic import rpc_discover_executables, FtRpcDiscoveryOutcome
 
 
-__all__ = ["register_s32flashtool_search_tools"]
+__all__ = ["register_s32flashtool_action_tools"]
 
 
 logger = logging.getLogger(MCP_SERVER_NAME)
@@ -67,10 +66,12 @@ EXECUTE_ACTION_DESCRIPTION = (
     "Execute a standardized S32FlashTool action. Provide the fully qualified action name from search_actions "
     "and a params object that matches the returned input schema."
     "Port must be None if no GUI operations needed (for example in case of CLI operations). For GUI operations, default port is 51236."
+    " The action catalog for a given port is cached and is automatically rebuilt once the cached entry is older "
+    "than the configured catalog_cache_ttl_s, or immediately after `gui_launch` succeeds for that port."
 )
 
 
-def register_s32flashtool_search_tools(
+def register_s32flashtool_action_tools(
     server,
     config : S32FlashToolMcpServerConfig
 ) -> None:
@@ -82,7 +83,8 @@ def register_s32flashtool_search_tools(
         sft_folder=getattr(config.settings, "project_path", None) or None,
     )
 
-    def _build_catalog(port : Optional[int] = None) -> tuple[ActionCatalog, bool]:
+
+    def _build_catalog(port : Optional[int] = None) -> tuple[ActionCatalog, bool, Optional[str]]:
         """Build the hybrid S32FlashTool action catalog (static + discovered).
 
         The catalog is seeded with the package-local static actions, then the
@@ -100,15 +102,17 @@ def register_s32flashtool_search_tools(
             actions={action.contract.name: action for action in STATIC_ACTIONS},
         )
         dynamic_actions_error = False
+        source_id: str | None = None
         if (port is not None) and (port > 0):
-            dynamic_actions = rpc_discover_executables(port)
-            if dynamic_actions:
-                catalog.merge_actions(dynamic_actions, duplicate_policy="replace")
+            logger.debug("build_catalog")
+            res : FtRpcDiscoveryOutcome = rpc_discover_executables(port) # dynamic_actions, source_id 
+            if res.actions:
+                catalog.merge_actions(res.actions, duplicate_policy="replace")
                 dynamic_actions_error = False
+                source_id = res.source_id
             else:
                 dynamic_actions_error = True
-        return catalog, dynamic_actions_error
-
+        return catalog, dynamic_actions_error, source_id
 
  
     @mcp.tool(
@@ -125,10 +129,15 @@ def register_s32flashtool_search_tools(
         
         logger.info("search_actions for %d, query: %s", port if port is not None else -1, query)
 
-        current_catalog, dynamic_actions_error = _build_catalog(port)
+        current_catalog, dynamic_actions_error, source_id = _build_catalog(port)
+        
+        logger.debug("search_actions ready with dynamic_actions_error=%d, source_id: %s", dynamic_actions_error, source_id) # for test
+
         # Cache the freshly built catalog on the session manager so a follow-up
         # execute_action call for the same port can reuse it without rebuilding.
-        session_manager.set_cached_catalog(port, current_catalog, dynamic_actions_error)
+        # No source_id is known at search time, so the cached entry is left
+        # unscoped (source_id=None) and will be reused for any source_id.
+        session_manager.set_cached_catalog(port, current_catalog, dynamic_actions_error, source_id)
         contracts = [action_executable.contract for action_executable in current_catalog.actions.values()]
 
         normalized_limit = max(1, min(limit, len(contracts))) if contracts else 1
@@ -162,6 +171,10 @@ def register_s32flashtool_search_tools(
         if dynamic_actions_error:
             resp["warning"] = "S32FlashTool GUI not reachable. If GUI is needed, launch S32FlashTool GUI with action `gui_launch` with parameter s32flashtool folder."
             logger.info("S32FlashTool GUI not reachable; returning GUI-launch hint in search_actions response.")
+        record_current_span_payload_sizes(
+            request={"query": query, "limit": limit, "strategy": strategy},
+            response=resp,
+        )
         return resp
 
 
@@ -181,14 +194,12 @@ def register_s32flashtool_search_tools(
         # building it on demand (and cache it) when there is no cached entry.
         cached = session_manager.get_cached_catalog(port)
         if cached is not None:
-            active_catalog, dynamic_actions_error = cached
+            active_catalog, dynamic_actions_error, source_id = cached
         else:
-            active_catalog, dynamic_actions_error = _build_catalog(port)
-            session_manager.set_cached_catalog(port, active_catalog, dynamic_actions_error)
+            active_catalog, dynamic_actions_error, source_id = _build_catalog(port)
+            session_manager.set_cached_catalog(port, active_catalog, dynamic_actions_error, source_id)
 
-
-
-        exec_outcome = await execute_action(
+        exec_outcome : ActionOutcome = await execute_action(
             action_name=action,
             params=params,
             action_catalog=active_catalog,
@@ -197,5 +208,17 @@ def register_s32flashtool_search_tools(
             session_manager=session_manager,
             server_name=MCP_SERVER_NAME,
         )
+
+        resp_id : Optional[str] = None
+        if isinstance(exec_outcome.result, dict):
+            resp_id = exec_outcome.result.pop("source_id", None)
+        elif isinstance(exec_outcome.error_details, dict):
+            resp_id = exec_outcome.error_details.pop("source_id", None)
+
+        logger.debug("execute_action, resp_id= %s, source_id= %s", resp_id, source_id )
+
+        if resp_id is not None and resp_id != source_id:
+            logger.debug("invalidate_cached_catalog")
+            session_manager.invalidate_cached_catalog(port)
 
         return exec_outcome.to_response()

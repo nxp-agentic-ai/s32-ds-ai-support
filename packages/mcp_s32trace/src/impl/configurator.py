@@ -410,6 +410,33 @@ def describe_trace_flow(config_path: str) -> dict:
                     m[key] = val
             soc_mods_out.append(m)
 
+    # Cross-check: an enabled core's resolved sink (from its Dependency
+    # chain) must also be in TraceLocation, or capture.probe silently reads
+    # the wrong buffer and produces a near-empty .dat with no tool error.
+    warnings_out: list[dict] = []
+    for core in cores_out:
+        if not core["enabled"]:
+            continue
+        sink = core["sink"]
+        if sink is None:
+            warnings_out.append({
+                "kind": "core_sink_unresolved",
+                "core": core["name"],
+                "message": f"Core '{core['name']}' has no resolvable sink in its Dependency chain.",
+            })
+        elif sink not in trace_location:
+            warnings_out.append({
+                "kind": "core_sink_not_in_trace_location",
+                "core": core["name"],
+                "resolved_sink": sink,
+                "active_trace_location": list(trace_location),
+                "message": (
+                    f"Core '{core['name']}' resolves to sink '{sink}', which is not "
+                    f"in the active TraceLocation {trace_location}. Add '{sink}' to "
+                    f"TraceLocation or re-point the core's Dependency chain."
+                ),
+            })
+
     return {
         "cores": cores_out,
         "sinks": sinks_out,
@@ -419,7 +446,9 @@ def describe_trace_flow(config_path: str) -> dict:
         },
         "timestamp_generator": ts_out,
         "soc_modules": soc_mods_out,
+        "warnings": warnings_out,
     }
+
 
 
 def _load_config(config_path: str) -> tuple["ET.ElementTree", "ET.Element"]:

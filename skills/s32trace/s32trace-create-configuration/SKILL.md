@@ -17,7 +17,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "2.0.0"
+  version: "2.1.0"
   product: s32trace
   tags: '[s32trace, configuration, etf, ddr, core, timestamp, sink, gta]'
 ---
@@ -217,3 +217,7 @@ any time -- you do not need to recreate the file to change one setting.
 
 - `search_actions(query="configure core")` -- returns the full `settings` dict
   structure for core, sink, SoC module, and target-access actions.
+- `s32trace-run-capture` -- sibling skill that runs a capture (start/probe/
+  stop/decode) using the config file this skill produces.
+
+

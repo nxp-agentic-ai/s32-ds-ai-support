@@ -1,5 +1,21 @@
 # Authoring Procedure
 
+## Table of Contents
+- [Script classes](#script-classes)
+- [Connection target: Ethernet IP vs USB](#connection-target-ethernet-ip-vs-usb)
+- [Capability ladder](#capability-ladder)
+- [Mandatory minimal-path rule](#mandatory-minimal-path-rule)
+- [Rebuild a chain with delete all](#rebuild-a-chain-with-delete-all)
+- [Generic chain Bus error -> dapv6 + Level 2 restart](#generic-chain-bus-error---dapv6--level-2-restart)
+- [Chain tokens are KB/data-driven - do not invent them](#chain-tokens-are-kbdata-driven---do-not-invent-them)
+- [Resolve the DAP variant](#resolve-the-dap-variant)
+- [Resolve the chain position before per-core operations](#resolve-the-chain-position-before-per-core-operations)
+- [Set endianness before register/memory access](#set-endianness-before-registermemory-access)
+- [Resolve register names before per-core register access](#resolve-register-names-before-per-core-register-access)
+- [Capture-aware script authoring](#capture-aware-script-authoring)
+- [Generation rules](#generation-rules)
+- [Class guidance](#class-guidance)
+
 ## Script classes
 
 Choose exactly one:

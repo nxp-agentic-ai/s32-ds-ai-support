@@ -14,7 +14,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "2.0.0"
+  version: "2.1.0"
   product: s32trace
   tags: '[s32trace, analysis, csv, elf, dwarf, trace-view, optimization]'
 ---
@@ -202,6 +202,9 @@ analysis.load_trace        -> returns trace_id + load summary
 - `s32trace-analyze-coverage` -- sibling skill for code-coverage analysis from a `.flatprofiler` export.
 - `s32trace-create-configuration` -- sibling skill for configuring the trace
   capture (before analysis).
+- `s32trace-run-capture` -- sibling skill that runs the capture and produces
+  the decoded CSV this skill consumes.
+
 
 ## Selector schema
 

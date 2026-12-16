@@ -17,7 +17,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-cli]'
   tags: '[s32ct, headless, configuration-tools, facade, ivt, boot-image, code-generation]'
@@ -49,6 +49,21 @@ Do **not** use this skill for:
 - Cross-tool operations combining flags from multiple tools -> use
   `s32ct-cli` (s32ct.configure_cli).
 - Programming/flashing devices - this only produces boot images.
+
+## Prefer the live session when one is running
+
+This facade is the **headless-CLI fallback**: it spawns the launcher, which can
+take minutes and does not see the configuration open in the tool. When an S32CT
+instance is reachable over JSON-RPC, the live `ivt.*` methods are the preferred
+surface.
+
+Check `jsonrpc_available` on a `nxp_s32ct_search_actions` response:
+- `true` and `ivt.*` actions listed -> use `s32ct-ivt-live` (`ivt.listPointers`,
+  `ivt.setPointer`, `ivt.importBlobImage`, `ivt.exportBlobImage`,
+  `ivt.exportIvtImage`, `ivt.validate`, ...).
+- `false` -> no instance answered; continue with this facade.
+
+Do not mix live edits and headless runs on the same project in one task.
 
 ## Available Capabilities
 
@@ -169,3 +184,4 @@ Same as `s32ct-cli`:
 - `s32ct-distributions` - launcher selection.
 - `s32ct-dcd-facade`, `s32ct-quadspi-facade`, `s32ct-efuse-facade` -
   related boot-image tool facades.
+- `s32ct-ivt-live` - the same tool over live JSON-RPC.

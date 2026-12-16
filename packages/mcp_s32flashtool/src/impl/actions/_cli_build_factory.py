@@ -72,7 +72,7 @@ _PROPS: dict[str, dict[str, Any]] = {
                     },
                     "baudrate": {
                         "type": "integer",
-                        "enum": [115200, 460800, 921600, 3686400, 1843200],
+                        "enum": [115200, 460800, 921600, 3686400, 1843200, 3000000, 2000000, 2500000],
                     },
                     "driver": {"type": "string", "enum": ["ftdi"]},
                 },

@@ -748,7 +748,7 @@ async def validate(
 ) -> Any:
     """Validate a ``.mex`` against the S32CT Problems View.
 
-    Clocks or Peripherals alone run on the live session when one is
+    Clocks, Peripherals or FFC alone run on the live session when one is
     reachable; everything else (Pins, the other tools, all tools at once,
     diff_against) runs on the CLI.
     """

@@ -14,7 +14,7 @@ description: >
 license: LA_OPT_Online Code Hosting NXP_Software_License
 metadata:
   author: NXP
-  version: "1.0.0"
+  version: "2.1.0"
   product: s32ct
   depends_on: '[s32ct-cli]'
   tags: '[s32ct, headless, configuration-tools, facade, ffc, autosar, code-generation]'
@@ -44,6 +44,31 @@ Do **not** use this skill for:
 - Cross-tool operations combining flags from multiple tools -> use
   `s32ct-cli` (s32ct.configure_cli).
 - Non-AUTOSAR configuration flows - use the matching tool facade.
+- Editing a configuration the user already has **open** in a running S32CT
+  instance (cohorts, resource allocation, validation, export) -> use the live
+  `ffc.*` JSON-RPC methods, see below.
+
+## Prefer the live session when one is running
+
+This facade is the **headless-CLI fallback**. It spawns the launcher, which can
+take minutes and does not see any configuration currently open in the tool.
+When an S32CT instance is reachable over JSON-RPC and serves the `ffc.*`
+methods, prefer those. They act on the open configuration and can also do
+cohort and resource work, which this CLI facade cannot.
+
+Check `jsonrpc_available` on a `nxp_s32ct_search_actions` response, and
+whether any `ffc.*` action is listed:
+- yes -> use `ffc.listSubsystems`, `ffc.listCohorts`, `ffc.createCohort`,
+  `ffc.allocateResources`, `ffc.setCohortManager`, `ffc.validate`,
+  `ffc.importConfiguration`, `ffc.exportConfiguration`, ... and follow
+  `s32ct-ffc-live-session`.
+- no -> continue with this facade.
+
+`s32ct.validate` with `tool_name="FFC"` already runs live (`ffc.validate`)
+when a session is reachable, and falls back to the CLI otherwise.
+
+Do not mix live edits and headless runs on the same project in one task. Pick
+one mode.
 
 ## Available Capabilities
 
@@ -145,6 +170,8 @@ Same as `s32ct-cli`:
 
 ## See Also
 
+- `s32ct-ffc-live-session` - live FFC workflow over the `ffc.*` JSON-RPC
+  methods (preferred when an instance is running).
 - `s32ct-cli` - generic dispatcher with the full ~50-parameter surface.
 - `s32ct-distributions` - launcher selection.
 - Other tool facades (`s32ct-peripherals-facade`, `s32ct-clocks-facade`,

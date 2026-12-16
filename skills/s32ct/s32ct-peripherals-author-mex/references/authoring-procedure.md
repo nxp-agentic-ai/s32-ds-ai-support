@@ -53,6 +53,9 @@ only authoritative answer for what XML actually validates.
 >   `python scripts/splice_peripherals.py --mex <project.mex> --block
 >   <peripherals_block.xml> --dry-run` and check it contains only the
 >   `<instance>` blocks you expect.
+> - Apply the splice by re-running the same command with `--force`
+>   instead of `--dry-run`. The script never prompts for input; without
+>   `--force` it only previews, writes nothing and exits with code `4`.
 
 Plan for 3-5 rounds the first time you author a driver. Each iteration
 should shrink the error count; if it doesn't, you are guessing instead
